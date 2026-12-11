@@ -6,7 +6,9 @@
  * therefore exercises the parts that can only break against the real CLI:
  *
  *   - the RPC envelope and the `state` / `set` / `snapshot` endpoints;
- *   - the tool definition's `when` gate;
+ *   - per-Session isolation: two agents, one switch each;
+ *   - per-agent registration: each agent gets its own prompt section and tool,
+ *     and the tool's `when` gate follows that Session's switch;
  *   - `agy --print=<brief>` (fused, last), the envelope parse and the answer;
  *   - `agy models` and `agy usage` parsing.
  *
@@ -20,11 +22,11 @@ import { apply } from '../index.js';
 /** Routes registered through `ctx.connection.fetch`. */
 const routes = new Map();
 
-/** Tool definitions registered through `ctx.tools.register`. */
-const tools = new Map();
+/** Per-agent prompt sections, keyed by session id. */
+const sections = new Map();
 
-/** Prompt section registered through `ctx.systemPrompt.section`. */
-let promptSection;
+/** Per-agent tool definitions, keyed by session id. */
+const tools = new Map();
 
 /** Minimal subprocess provider that keeps provider semantics for one process. */
 function makeSubprocess() {
@@ -62,10 +64,47 @@ function makeSubprocess() {
   };
 }
 
+/** One fake Agent, mirroring the parts of `agent.ctx` this plugin registers on. */
+function makeAgent(id) {
+  const agentCtx = {
+    // The plugin uses the in-tree pattern: inject the services on the agent's
+    // scope, then register there. The fiber removes everything on dispose.
+    inject(_names, callback) {
+      const scope = {
+        systemPrompt: {
+          section(section) {
+            sections.set(id, section);
+            return () => { sections.delete(id); };
+          },
+        },
+        tools: {
+          register(definition, options) {
+            tools.set(id, { definition, options });
+            return () => { tools.delete(id); };
+          },
+        },
+      };
+      callback(scope);
+      return {
+        async dispose() {
+          sections.delete(id);
+          tools.delete(id);
+        },
+      };
+    },
+  };
+  return { id, ctx: agentCtx };
+}
+
+const agents = [makeAgent('session-a'), makeAgent('session-b')];
+
 const ctx = {
   effect(callback) {
     const disposer = callback();
     return typeof disposer === 'function' ? disposer : () => {};
+  },
+  on() {
+    return () => {};
   },
   connection: {
     fetch: {
@@ -76,20 +115,25 @@ const ctx = {
     },
   },
   tools: {
-    register(definition, options) {
-      tools.set(definition.name, { definition, options });
-      return () => {};
+    register() {
+      throw new Error('the plugin must register tools per agent, not globally');
     },
   },
   systemPrompt: {
-    section(section) {
-      promptSection = section;
-      return () => {};
+    section() {
+      throw new Error('the plugin must register sections per agent, not globally');
     },
+  },
+  agents: {
+    list: () => agents,
+    get: (id) => agents.find((agent) => agent.id === id),
   },
   subprocess: makeSubprocess(),
   get(name) {
-    if (name === 'workingDirectory') return { defaultDirectory: process.cwd() };
+    if (name === 'workingDirectory') {
+      return { defaultDirectory: process.cwd(), ensure: async () => process.cwd() };
+    }
+    if (name === 'agents') return this.agents;
     return undefined;
   },
 };
@@ -116,53 +160,51 @@ async function callRpc(endpoint, payload) {
   return body.result;
 }
 
-/** Print one labelled step. */
-function step(label, value) {
-  console.log(`\n=== ${label}`);
-  console.log(typeof value === 'string' ? value : JSON.stringify(value, null, 2));
-}
-
 const checks = [];
 const check = (name, ok, detail) => {
-  checks.push({ name, ok, detail });
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${JSON.stringify(detail)}` : ''}`);
+  checks.push({ name, ok });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail === undefined ? '' : ` — ${JSON.stringify(detail)}`}`);
 };
 
-const state0 = await callRpc('state', null);
-step('state (initial)', state0);
-check('state endpoint answers', state0.ok === true);
-check('mode starts off', state0.value?.enabled === false);
-check('cli resolved', typeof state0.value?.cli?.path === 'string' && state0.value.cli.path !== '');
-check('prompt section empty while off', promptSection.text() === '');
-check('tool gated off', tools.get('agy')?.options?.when() === false);
+const A = 'session-a';
+const B = 'session-b';
 
-const enabled = await callRpc('set', { enabled: true, model: '', effort: 'high' });
-step('set {enabled:true, effort:high}', enabled);
-check('mode turns on', enabled.value?.enabled === true);
-check('effort stored', enabled.value?.effort === 'high');
-check('prompt section filled while on', promptSection.text().includes('AGY mode is ON'));
-check('tool gated on', tools.get('agy')?.options?.when() === true);
+const stateA = await callRpc('state', { sessionId: A });
+check('state endpoint answers', stateA.ok === true);
+check('mode starts off', stateA.value?.enabled === false);
+check('cli resolved', typeof stateA.value?.cli?.path === 'string' && stateA.value.cli.path !== '');
+check('agent A has a prompt section', sections.has(A));
+check('prompt section empty while off', sections.get(A).text() === '');
+check('tool gated off', tools.get(A)?.options?.when() === false);
 
-const snapshot = await callRpc('snapshot', { refresh: true });
-step('snapshot', {
-  models: snapshot.value?.models,
-  usage: snapshot.value?.usage,
-});
+const on = await callRpc('set', { sessionId: A, enabled: true, effort: 'high' });
+check('mode turns on', on.value?.enabled === true);
+check('effort stored', on.value?.effort === 'high');
+check('section filled while on', sections.get(A).text().includes('AGY mode is ON'));
+check('tool gated on', tools.get(A)?.options?.when() === true);
+
+const stateB0 = await callRpc('state', { sessionId: B });
+check('other session stays off', stateB0.value?.enabled === false);
+check('other session section still empty', sections.get(B).text() === '');
+check('other session tool still off', tools.get(B)?.options?.when() === false);
+
+const missing = await callRpc('state', null);
+check('sessionId is required', missing.ok === false);
+
+const snapshot = await callRpc('snapshot', { sessionId: A, refresh: true });
 check('models parsed', (snapshot.value?.models?.items?.length ?? 0) > 0, snapshot.value?.models?.error);
 check('usage parsed', (snapshot.value?.usage?.items?.length ?? 0) > 0, snapshot.value?.usage?.error);
 
 const controller = new AbortController();
-const started = Date.now();
-const result = await tools.get('agy').definition.execute(
+const result = await tools.get(A).definition.execute(
   { request: 'Reply with exactly: AGY-PLUGIN-OK' },
-  { signal: controller.signal },
+  { signal: controller.signal, agent: agents[0] },
 );
-step('agy tool result', { ...result, duration_ms: Date.now() - started });
 check('tool returned an answer', typeof result.answer === 'string' && result.answer.includes('AGY-PLUGIN-OK'));
 check('envelope status success', result.status === 'SUCCESS');
 check('exit code zero', result.exit_code === 0);
 
-const off = await callRpc('set', { enabled: false });
+const off = await callRpc('set', { sessionId: A, enabled: false });
 check('mode turns off', off.value?.enabled === false);
 
 const failed = checks.filter((entry) => !entry.ok);

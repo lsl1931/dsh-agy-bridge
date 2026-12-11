@@ -301,12 +301,22 @@ export function apply(ctx, config) {
     usageCacheMs: clamp(raw.usageCacheMs, 5000, 3600000, DEFAULTS.usageCacheMs),
   };
 
-  /** Live mode state; every surface reads this one object. */
+  /** Per-Session switch state. Model and effort stay process-wide preferences. */
   const state = {
-    enabled: raw.enabled === true,
+    defaultEnabled: raw.enabled === true,
+    /** sessionId -> boolean; a Session with no entry uses `defaultEnabled`. */
+    enabled: new Map(),
     model: text(raw.model),
     effort: EFFORTS.includes(text(raw.effort)) ? text(raw.effort) : '',
   };
+
+  /** Whether AGY mode is on for one Session. */
+  const isEnabled = (sessionId) => state.enabled.has(sessionId)
+    ? state.enabled.get(sessionId) === true
+    : state.defaultEnabled;
+
+  /** sessionId -> disposer of that agent's scoped section and tool. */
+  const perAgent = new Map();
 
   /** Caches so opening the menu never storms the CLI with spawns. */
   const cache = {
@@ -483,9 +493,10 @@ export function apply(ctx, config) {
     return { path: target.path, found: target.found, usesPath: target.usesPath };
   };
 
-  /** The state every client surface renders. */
-  const stateView = () => ({
-    enabled: state.enabled,
+  /** The state one Session's switch renders. */
+  const stateView = (sessionId) => ({
+    sessionId,
+    enabled: isEnabled(sessionId),
     model: state.model,
     effort: state.effort,
     efforts: EFFORTS,
@@ -494,25 +505,36 @@ export function apply(ctx, config) {
     cli: cliInfo(),
   });
 
-  /** State plus cached models and quota. */
-  const snapshot = async (refresh, signal) => {
+  /** One Session's state plus the cached models and quota. */
+  const snapshot = async (sessionId, refresh, signal) => {
     if (refresh) {
       cache.models.at = 0;
       cache.usage.at = 0;
     }
     const [models, usage] = await Promise.all([readModels(signal), readUsage(signal)]);
     return {
-      ...stateView(),
+      ...stateView(sessionId),
       models: { items: models.items, error: models.error, at: models.at },
       usage: { items: usage.items, error: usage.error, at: usage.at },
     };
   };
 
-  /** Validate one client mutation, then commit it: a rejected call changes nothing. */
+  /**
+   * Validate one client mutation, then commit it: a rejected call changes
+   * nothing. `enabled` is per Session; `model` and `effort` are preferences.
+   */
   const applySet = (payload) => {
     const body = payload && typeof payload === 'object' ? payload : {};
-    const next = { ...state };
-    if (typeof body.enabled === 'boolean') next.enabled = body.enabled;
+    const sessionId = text(body.sessionId);
+    const next = {
+      enabled: sessionId === '' ? undefined : isEnabled(sessionId),
+      model: state.model,
+      effort: state.effort,
+    };
+    if (typeof body.enabled === 'boolean') {
+      if (sessionId === '') return rpcError('bad-request', 'enabled requires a sessionId');
+      next.enabled = body.enabled;
+    }
     if (typeof body.model === 'string') {
       const model = body.model.trim();
       if (model.length > 100) return rpcError('bad-request', 'model id is too long');
@@ -525,19 +547,21 @@ export function apply(ctx, config) {
       }
       next.effort = effort;
     }
-    state.enabled = next.enabled;
+    if (next.enabled !== undefined && sessionId !== '') state.enabled.set(sessionId, next.enabled);
     state.model = next.model;
     state.effort = next.effort;
-    return { ok: true, value: stateView() };
+    return { ok: true, value: stateView(sessionId) };
   };
 
   /** One endpoint dispatch, shared by every registered route. */
   const handleRpc = async (endpoint, payload, signal) => {
     try {
-      if (endpoint === 'state') return { ok: true, value: stateView() };
+      const sessionId = text(payload && typeof payload === 'object' ? payload.sessionId : '');
+      if (sessionId === '') return rpcError('bad-request', 'this endpoint requires a sessionId');
+      if (endpoint === 'state') return { ok: true, value: stateView(sessionId) };
       if (endpoint === 'snapshot') {
         const refresh = Boolean(payload && payload.refresh === true);
-        return { ok: true, value: await snapshot(refresh, signal) };
+        return { ok: true, value: await snapshot(sessionId, refresh, signal) };
       }
       if (endpoint === 'set') return applySet(payload);
       return rpcError('bad-request', `unknown endpoint: ${String(endpoint)}`);
@@ -588,17 +612,13 @@ export function apply(ctx, config) {
     };
   }, 'agy-mode:rpc');
 
-  // Prompt section: assembly drops sections whose text is empty, so one dynamic
-  // section covers both mode states without re-registering on every flip.
-  ctx.effect(() => ctx.systemPrompt.section({
-    name: PROMPT_SECTION,
-    order: PROMPT_ORDER,
-    text: () => (state.enabled ? PROMPT_TEXT : ''),
-  }), 'agy-mode:prompt');
+  // The prompt section and the `agy` tool are registered per Agent, not
+  // globally: the switch is per Session, and scoped registration is how the
+  // Harness keeps one Session's behavior out of another's. `makeTool` below
+  // builds the definition; `registerAgent` wires one agent's pair.
 
-  // The agy tool: present in the schema only while the mode is on, so the model
-  // cannot route to the CLI by accident when the switch is off.
-  ctx.effect(() => ctx.tools.register({
+  /** Builds one Session's `agy` tool definition; `registerAgent` mounts it. */
+  const makeTool = (sessionId) => ({
     name: 'agy',
     description: [
       'Hand one self-contained task to the external AGY CLI agent (Google Antigravity, Gemini models)',
@@ -646,7 +666,7 @@ export function apply(ctx, config) {
       if (request.length > MAX_PROMPT_CHARS) {
         throw new Error(`agy: \`request\` is ${request.length} characters; keep the brief under ${MAX_PROMPT_CHARS}.`);
       }
-      if (state.enabled !== true) throw new Error('agy: AGY mode is off; enable it in the composer switch first.');
+      if (isEnabled(sessionId) !== true) throw new Error('agy: AGY mode is off for this session; enable it in the composer switch first.');
 
       const directory = ctx.get('workingDirectory');
       const cwd = exec.agent === undefined || directory === undefined
@@ -733,5 +753,71 @@ export function apply(ctx, config) {
         notes: notes.join(' '),
       };
     },
-  }, { when: () => state.enabled === true }), 'agy-mode:tool');
+  });
+
+  /**
+   * Register one Agent's prompt section and tool, both reading that Session's
+   * switch. This follows the in-tree pattern: `agent.ctx.inject([...])` waits
+   * for the services on that agent's scope and returns a fiber whose disposal
+   * removes both registrations. The plugin keeps the fibers because an agent
+   * context can outlive this plugin.
+   *
+   * @param {object} agent - live Agent (its id is the Session id).
+   */
+  const registerAgent = (agent) => {
+    const sessionId = agent && agent.id;
+    if (typeof sessionId !== 'string' || sessionId === '') return;
+    if (perAgent.has(sessionId)) return;
+    try {
+      const fiber = agent.ctx.inject(['systemPrompt', 'tools'], (scope) => {
+        scope.systemPrompt.section({
+          name: PROMPT_SECTION,
+          order: PROMPT_ORDER,
+          // Assembly drops a section whose text is empty, so the switch needs no
+          // re-registration: the provider reads it at every assembly.
+          text: () => (isEnabled(sessionId) ? PROMPT_TEXT : ''),
+        });
+        scope.tools.register(makeTool(sessionId), { when: () => isEnabled(sessionId) });
+      });
+      perAgent.set(sessionId, fiber);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      ctx.logger?.warn?.(`agy-mode: could not register AGY mode for ${sessionId}: ${message}`);
+    }
+  };
+
+  /** Drop one agent's registrations. */
+  const disposeAgent = (sessionId) => {
+    const fiber = perAgent.get(sessionId);
+    if (fiber === undefined) return;
+    perAgent.delete(sessionId);
+    try {
+      const pending = fiber.dispose();
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    } catch {
+      // Already disposed with the agent context.
+    }
+  };
+
+  // Cover agents that already exist when the plugin loads, then follow new ones.
+  ctx.effect(() => {
+    const agents = ctx.get('agents');
+    if (agents !== undefined) {
+      for (const agent of agents.list()) registerAgent(agent);
+    }
+    const stopCreated = ctx.on('agent/created', (payload) => {
+      registerAgent(payload && payload.agent);
+      return undefined;
+    });
+    const stopDisposed = ctx.on('agent/disposed', (payload) => {
+      const id = payload && payload.agent && payload.agent.id;
+      if (typeof id === 'string') disposeAgent(id);
+      return undefined;
+    });
+    return () => {
+      try { stopCreated(); } catch { /* already detached */ }
+      try { stopDisposed(); } catch { /* already detached */ }
+      for (const sessionId of [...perAgent.keys()]) disposeAgent(sessionId);
+    };
+  }, 'agy-mode:agents');
 }

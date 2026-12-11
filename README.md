@@ -24,9 +24,10 @@ When AGY mode is **on**, every request goes through the external CLI:
 When AGY mode is **off**, the `agy` tool is not even in the model's tool schema
 and DSH answers by itself, exactly as before.
 
-The switch is process-wide (every session) and in-memory: it starts from the
-configured default (`off`), and a restart returns to that default, which makes
-it safe to leave enabled by accident.
+The switch is **per Session**: turning it on in one conversation leaves every
+other conversation on normal DSH behavior, and `agy` runs in *that* session's
+current working directory. The state lives in memory, so a restart returns each
+session to the configured default (`off`).
 
 ## The panel
 
@@ -35,7 +36,7 @@ it safe to leave enabled by accident.
 | **Call the AGY CLI** | The same mode switch, with a one-line explanation. |
 | **Model** | `agy models`, plus “Default (agy decides)”. The chosen id is passed as `--model`. |
 | **Reasoning effort** | `--effort` values (`low`…`max`), or default. Several models already carry a strength suffix in their id, so use whichever surface matches the model you picked. |
-| **Plan quota** | `agy usage`: remaining percentage and reset time per bucket, refreshed on open (60s cache) with a manual refresh button. |
+| **Plan quota** | `agy usage` as a progress bar of what is left, its percentage, and the reset time; refreshed on open with a manual refresh button. |
 
 The footer shows the resolved `agy` path and reminds you that each turn spends
 agy-side quota.
@@ -56,7 +57,7 @@ In the profile's patch layer (`cordis.patch.yml`):
 - id: agy-mode
   name: 'dsh-agy-mode'
   config:
-    enabled: false                # start with the mode already on
+    enabled: false                # default switch state for a session with none of its own
     model: ''                     # '' = agy's default model
     effort: ''                    # '' | low | medium | high | xhigh | max
     autoApprove: true             # pass --dangerously-skip-permissions
@@ -90,7 +91,11 @@ page so the browser picks up the client bundle.
 
 The browser half talks to the host half over Connection's authenticated
 `/api` Fetch registry (`/api/agy-mode/state|snapshot|set`) with the standard
-client-request/server-response envelope. It deliberately does **not** use
+client-request/server-response envelope. The host registers the prompt section
+and the `agy` tool **on each Agent's own context** (`agent.ctx.inject`), so one
+Session's switch never changes another Session's prompt or tool list, and the
+tool runs agy in that Session's working directory
+(`ctx.workingDirectory.ensure(agent)`). It deliberately does **not** use
 `connection.rpc.handle`: in recent DSH builds a third-party `rpc.handle`
 channel resolves `owner.webServer` against Connection's own fiber and throws
 inside a child fiber, so the channel disappears without a boot error. The

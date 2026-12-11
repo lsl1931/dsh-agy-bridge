@@ -64,9 +64,9 @@
 					switchOn: 'AGY 模式已开启',
 					switchOff: 'AGY 模式已关闭',
 					openMenu: '设置',
-					chipTitle: '点击开关 AGY 模式 · 点箭头打开设置（对所有会话生效）',
+					chipTitle: '点击开关 AGY 模式 · 点箭头打开设置（只对本会话生效）',
 					toggleRow: '调用 AGY CLI',
-					toggleHint: '开启后：先把需求总结成任务说明，再交给 agy 执行；对所有会话生效。',
+					toggleHint: '开启后：先把需求总结成任务说明，再交给 agy 执行；只对本会话生效。',
 					model: '模型',
 					modelDefault: '默认（agy 决定）',
 					modelLoading: '正在读取 agy models…',
@@ -77,9 +77,8 @@
 					quotaLoading: '正在读取 agy usage…',
 					quotaEmpty: '没有读到额度信息',
 					quotaRefresh: '刷新',
-					quotaReset: '重置于',
-					weeklyRemaining: '周额度剩余',
-					remaining: '额度剩余',
+					quotaLeftPrefix: '剩余 ',
+					quotaLeftSuffix: '',
 					cli: 'agy CLI',
 					cliMissing: '未找到，请在插件配置里设置 executablePath',
 					cliUnverified: '未验证',
@@ -95,9 +94,9 @@
 					switchOn: 'AGY mode is on',
 					switchOff: 'AGY mode is off',
 					openMenu: 'Settings',
-					chipTitle: 'Click to toggle AGY mode · open the caret for settings (applies to every session)',
+					chipTitle: 'Click to toggle AGY mode · open the caret for settings (this session only)',
 					toggleRow: 'Call the AGY CLI',
-					toggleHint: 'When on, each request is summarized into a task brief and handed to agy. Applies to every session; a restart returns to off.',
+					toggleHint: 'When on, each request is summarized into a task brief and handed to agy. This session only.',
 					model: 'Model',
 					modelDefault: 'Default (agy decides)',
 					modelLoading: 'Reading agy models…',
@@ -108,9 +107,8 @@
 					quotaLoading: 'Reading agy usage…',
 					quotaEmpty: 'No quota reported',
 					quotaRefresh: 'Refresh',
-					quotaReset: '· resets',
-					weeklyRemaining: 'weekly remaining',
-					remaining: 'remaining',
+					quotaLeftPrefix: '',
+					quotaLeftSuffix: ' left',
 					cli: 'agy CLI',
 					cliMissing: 'not found — set executablePath in the plugin config',
 					cliUnverified: 'unverified',
@@ -209,25 +207,6 @@
 				}
 			}
 
-			/** Map the quota labels agy prints onto this plugin's own vocabulary. */
-			var QUOTA_LABEL_KEYS = {
-				'Weekly Limit Remaining': 'weeklyRemaining',
-				'Limit Remaining': 'remaining',
-			};
-
-			/**
-			 * Localize one quota bucket label, falling back to agy's raw text for
-			 * labels this plugin does not know yet.
-			 *
-			 * @param {object} row - one parsed usage row.
-			 * @param {Function} t - locale lookup.
-			 * @returns {string} the display label.
-			 */
-			function localizedQuotaLabel(row, t) {
-				var key = QUOTA_LABEL_KEYS[row.label];
-				return key === undefined ? row.label : t(key);
-			}
-
 			var ICON = {
 				chevron: 'M3.4 5.6 6 8.2l2.6-2.6',
 				check: 'M3 6.4 5.1 8.5 9 4.3',
@@ -323,9 +302,16 @@
 
 				/**
 				 * The composer control: a switch chip plus its portalled panel.
+				 * @param {object} props - slot props; `sessionId` scopes the switch.
 				 * @returns {object|null} the rendered control.
 				 */
-				function AgyControl() {
+				function AgyControl(props) {
+					var sessionId = (props && props.sessionId) || '';
+
+					/** Call the host half with this Session's id attached. */
+					var call = function (endpoint, payload) {
+						return rpc(endpoint, Object.assign({ sessionId: sessionId }, payload || {}));
+					};
 					var viewHook = React.useState(null);
 					var view = viewHook[0];
 					var setView = viewHook[1];
@@ -359,10 +345,10 @@
 					var caretRef = React.useRef(null);
 					var alive = React.useRef(true);
 
-					/** Read the mode state; also the retry path for a failed load. */
+					/** Read this Session's switch state; also the retry path. */
 					var loadState = React.useCallback(function () {
 						setLoadError('');
-						rpc('state', null)
+						call('state')
 							.then(function (result) {
 								if (!alive.current) return;
 								if (result && result.ok === true) setView(result.value);
@@ -372,7 +358,7 @@
 								if (!alive.current) return;
 								setLoadError(String((error && error.message) || error));
 							});
-					}, []);
+					}, [sessionId]);
 
 					React.useEffect(function () {
 						alive.current = true;
@@ -380,14 +366,14 @@
 						// Warm the two slow CLI reads (agy models ~2s, agy usage ~4s)
 						// while the chip is idle, so the first panel open is instant.
 						// The host keeps its own cache; the answer here is not rendered.
-						rpc('snapshot', { refresh: false }).catch(function () {});
+						call('snapshot', { refresh: false }).catch(function () {});
 						return function () { alive.current = false; };
 					}, [loadState]);
 
 					/** Models and quota are read only while the panel is open. */
 					var loadSnapshot = React.useCallback(function (refresh) {
 						setSnapshot(function (previous) { return { status: 'loading', value: previous.value }; });
-						rpc('snapshot', { refresh: refresh === true })
+						call('snapshot', { refresh: refresh === true })
 							.then(function (result) {
 								if (!alive.current) return;
 								if (result && result.ok === true) {
@@ -500,7 +486,7 @@
 					var mutate = function (patch) {
 						setBusy(true);
 						setLoadError('');
-						return rpc('set', patch)
+						return call('set', patch)
 							.then(function (result) {
 								if (!alive.current) return;
 								if (result && result.ok === true) setView(result.value);
@@ -935,47 +921,73 @@
 						);
 
 						var quotaRows = usageItems.map(function (row, index) {
-							var quotaLabel = localizedQuotaLabel(row, t);
+							var percent = Number.isFinite(row.percent) ? row.percent : null;
+							var color = percentColor(percent);
+							var percentText = percent === null
+								? '—'
+								: t('quotaLeftPrefix') + percent + '%' + t('quotaLeftSuffix');
 							return h(
 								'div',
 								{
 									key: 'usage-' + index,
-									style: {
-										display: 'flex',
-										alignItems: 'baseline',
-										justifyContent: 'space-between',
-										gap: '8px',
-										padding: '3px 0',
-									},
+									style: { padding: index === 0 ? '2px 0 0' : '8px 0 0' },
 								},
+								// With more than one bucket the group is the only way to tell
+								// them apart; a single bucket needs no label at all.
+								usageItems.length > 1 && row.group
+									? h('div', { style: { color: T.secondary, fontSize: '11px', marginBottom: '3px' } }, row.group)
+									: null,
 								h(
-									'span',
-									{
-										title: row.group + (row.label ? ' · ' + row.label : ''),
-										style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-									},
-									h('span', { style: { color: T.label } }, row.group),
-									quotaLabel !== ''
-										? h('span', { style: { color: T.secondary } }, ' · ' + quotaLabel)
-										: null,
-								),
-								h(
-									'span',
-									{
-										style: {
-											flex: '0 0 auto',
-											fontVariantNumeric: 'tabular-nums',
-											color: percentColor(row.percent),
-											fontWeight: 600,
-											whiteSpace: 'nowrap',
+									'div',
+									{ style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+									h(
+										'span',
+										{
+											role: 'progressbar',
+											'aria-label': t('quota'),
+											'aria-valuemin': 0,
+											'aria-valuemax': 100,
+											'aria-valuenow': percent === null ? 0 : Math.round(percent),
+											style: {
+												position: 'relative',
+												flex: '1 1 auto',
+												minWidth: '40px',
+												height: '5px',
+												borderRadius: '999px',
+												background: T.hover,
+												overflow: 'hidden',
+											},
 										},
-									},
-									Number.isFinite(row.percent) ? row.percent + '%' : '—',
+										h('span', {
+											style: {
+												position: 'absolute',
+												top: '0',
+												bottom: '0',
+												left: '0',
+												width: (percent === null ? 0 : Math.max(0, Math.min(100, percent))) + '%',
+												borderRadius: '999px',
+												background: color,
+											},
+										}),
+									),
+									h(
+										'span',
+										{
+											style: {
+												flex: '0 0 auto',
+												fontVariantNumeric: 'tabular-nums',
+												color,
+												fontWeight: 600,
+												whiteSpace: 'nowrap',
+											},
+										},
+										percentText,
+									),
 									row.resetsAt
 										? h(
 											'span',
-											{ style: { color: T.caption, fontWeight: 400 } },
-											' · ' + formatShortMoment(row.resetsAt),
+											{ style: { flex: '0 0 auto', color: T.caption, fontSize: '11px', whiteSpace: 'nowrap' } },
+											formatShortMoment(row.resetsAt),
 										)
 										: null,
 								),
@@ -1109,8 +1121,8 @@
 							order: 10,
 							label: 'AGY mode',
 						},
-						function () {
-							return h(AgyControl, null);
+						function (props) {
+							return h(AgyControl, props);
 						},
 					);
 				});
