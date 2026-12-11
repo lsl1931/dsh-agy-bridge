@@ -3,14 +3,15 @@
  *
  * Registers one entry in `conversation.input.left` — the compact controls at the
  * left of the composer tool row, immediately after the permission chip. The
- * entry is a small AGY switch plus a caret; the caret opens a panel with the
- * mode switch, the agy model, the reasoning effort and the plan quota.
+ * entry is an AGY switch plus a caret; the caret opens a panel with the mode
+ * switch, the agy model, the reasoning effort and the plan quota.
  *
- * Everything here follows the shipped composer chip's measurements (28px high,
+ * Everything follows the shipped composer chip's measurements (28px high,
  * 13px/500 label, `--dsw-radius-sm`, `--dsw-alias-*` colours) so the control
- * looks like a native sibling of "full access" rather than a plugin bolted on.
- * Colours are read through theme tokens; the panel is portalled to the document
- * body because the docked composer clips fixed layers inside it.
+ * reads as a native sibling of "full access". The panel is portalled to the
+ * document body because the docked composer clips overlays; it is focusable and
+ * keyboard reachable, and it reports a failed host call instead of leaving a
+ * dead grey chip.
  *
  * Data arrives over Connection's authenticated channel `/api` under the
  * `agy-mode` namespace, owned by the host half in index.js.
@@ -48,16 +49,24 @@
 			/** Locale namespace for this plugin's visible copy. */
 			var LOCALE_NS = 'agy-mode';
 
+			/** Chip label collapses to icon-only when the composer row is narrow
+			 *  (the shipped chips use the same 460px container breakpoint). */
+			var NARROW_LABEL_CLASS = 'agy-mode-label';
+
+			/** Stylesheet for the one rule React cannot express. */
+			var SHEET = '@container (max-width: 460px){.' + NARROW_LABEL_CLASS + '{display:none}}';
+
 			/** Bilingual dictionaries; `locale` picks one at call time. */
 			var DICT = {
 				zh: {
 					on: 'AGY',
+					title: 'AGY 模式',
 					switchOn: 'AGY 模式已开启',
 					switchOff: 'AGY 模式已关闭',
-					openMenu: 'AGY 设置',
-					title: 'AGY 模式',
+					openMenu: '设置',
+					chipTitle: '点击开关 AGY 模式 · 点箭头打开设置（对所有会话生效）',
 					toggleRow: '调用 AGY CLI',
-					toggleHint: '开启后：先把需求总结成任务说明，再交给 agy 执行。对所有会话生效。',
+					toggleHint: '开启后：先把需求总结成任务说明，再交给 agy 执行。对所有会话生效，重启后回到关闭。',
 					model: '模型',
 					modelDefault: '默认（agy 决定）',
 					modelLoading: '正在读取 agy models…',
@@ -68,23 +77,23 @@
 					quotaLoading: '正在读取 agy usage…',
 					quotaEmpty: '没有读到额度信息',
 					quotaRefresh: '刷新',
-					quotaReset: '重置',
-					unknown: '未知',
+					quotaReset: '重置于',
 					cli: 'agy CLI',
 					cliMissing: '未找到，请在插件配置里设置 executablePath',
-					cliOnPath: 'PATH 中解析',
-					error: '出错了',
+					cliUnverified: '未验证',
+					error: '连接宿主失败',
 					retry: '重试',
-					note: '开启后每轮会多一次 agy 调用，消耗 agy 侧额度。',
+					note: '每次多一次 agy 调用，消耗 agy 额度。',
 				},
 				en: {
 					on: 'AGY',
+					title: 'AGY mode',
 					switchOn: 'AGY mode is on',
 					switchOff: 'AGY mode is off',
-					openMenu: 'AGY settings',
-					title: 'AGY mode',
+					openMenu: 'Settings',
+					chipTitle: 'Click to toggle AGY mode · open the caret for settings (applies to every session)',
 					toggleRow: 'Call the AGY CLI',
-					toggleHint: 'When on, each request is summarized into a task brief and handed to agy. Applies to every session.',
+					toggleHint: 'When on, each request is summarized into a task brief and handed to agy. Applies to every session; a restart returns to off.',
 					model: 'Model',
 					modelDefault: 'Default (agy decides)',
 					modelLoading: 'Reading agy models…',
@@ -95,24 +104,25 @@
 					quotaLoading: 'Reading agy usage…',
 					quotaEmpty: 'No quota reported',
 					quotaRefresh: 'Refresh',
-					quotaReset: 'resets',
-					unknown: 'unknown',
+					quotaReset: '· resets',
 					cli: 'agy CLI',
 					cliMissing: 'not found — set executablePath in the plugin config',
-					cliOnPath: 'resolved from PATH',
-					error: 'Error',
+					cliUnverified: 'unverified',
+					error: 'Could not reach the host',
 					retry: 'Retry',
-					note: 'Each turn adds one agy run and spends agy-side quota.',
+					note: 'Each turn adds one agy run and spends agy quota.',
 				},
 			};
 
-			/** Shared type ramp, mirroring the shipped composer chips. */
+			/** Shared palette, mirroring the shipped composer chips and menus. */
 			var T = {
 				font: 'var(--dsw-font-family, inherit)',
 				label: 'var(--dsw-alias-label-primary, inherit)',
 				secondary: 'var(--dsw-alias-label-secondary, rgba(0, 0, 0, 0.62))',
 				caption: 'var(--dsw-alias-label-caption, rgba(0, 0, 0, 0.45))',
-				brand: 'var(--dsw-alias-brand-primary, #2a6df5)',
+				tertiary: 'var(--dsw-alias-label-tertiary, rgba(0, 0, 0, 0.5))',
+				// A real accent, not the neutral ink that `brand-primary` resolves to.
+				accent: 'var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary, #4c6ef5))',
 				error: 'var(--dsw-alias-state-error-primary, #d93025)',
 				success: 'var(--dsw-alias-state-success-primary, #188038)',
 				warn: 'var(--dsw-alias-state-warn-primary, #b06000)',
@@ -121,9 +131,10 @@
 				divider: 'var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1))',
 				hover: 'var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.06))',
 				selected: 'var(--dsw-alias-interactive-bg-active, rgba(0, 0, 0, 0.08))',
-				overlay: 'var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-1, #fff))',
-				shadow: 'var(--dsw-elevation-panel, 0 8px 24px rgba(0, 0, 0, 0.16))',
+				overlay: 'var(--dsw-specific-menu, var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-1, #fff)))',
+				shadow: 'var(--dsw-elevation-prominent, var(--dsw-elevation-panel, 0 8px 24px rgba(0, 0, 0, 0.16)))',
 				radius: 'var(--dsw-radius-sm, 6px)',
+				radiusMd: 'var(--dsw-radius-md, 8px)',
 			};
 
 			/** Chip button: the same box as the permission trigger next to it. */
@@ -136,7 +147,6 @@
 					padding: '0 4px 0 8px',
 					border: 'none',
 					borderRadius: T.radius,
-					outline: 'none',
 					background: 'transparent',
 					color: T.secondary,
 					fontFamily: T.font,
@@ -158,10 +168,10 @@
 				return T.error;
 			}
 
-			/** Render an epoch/ISO instant the user's locale understands. */
+			/** Render an ISO instant the user's locale understands. */
 			function formatMoment(value) {
 				if (!value) return '';
-				var date = typeof value === 'number' ? new Date(value) : new Date(String(value));
+				var date = new Date(String(value));
 				if (Number.isNaN(date.getTime())) return '';
 				try {
 					return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -176,7 +186,7 @@
 				check: 'M3 6.4 5.1 8.5 9 4.3',
 			};
 
-			/** One 14px glyph drawn with currentColor. */
+			/** One small glyph drawn with currentColor. */
 			function glyph(path, size, strokeWidth) {
 				return h(
 					'svg',
@@ -205,9 +215,9 @@
 			function apply(ctx) {
 				var locale = ctx.get('locale');
 				var t = function (key) {
-					var dict = (typeof navigator !== 'undefined' && String(navigator.language || '').toLowerCase().indexOf('zh') === 0)
-						? DICT.zh
-						: DICT.en;
+					var zh = typeof navigator !== 'undefined'
+						&& String(navigator.language || '').toLowerCase().indexOf('zh') === 0;
+					var dict = zh ? DICT.zh : DICT.en;
 					return dict[key] !== undefined ? dict[key] : key;
 				};
 				if (locale !== undefined) {
@@ -220,6 +230,14 @@
 					}
 				}
 
+				// One stylesheet for the narrow-composer rule; removed with the plugin.
+				ctx.effect(function () {
+					var node = document.createElement('style');
+					node.textContent = SHEET;
+					document.head.appendChild(node);
+					return function () { node.remove(); };
+				}, 'agy-mode:sheet');
+
 				/** One RPC call to the host half. */
 				function rpc(endpoint, payload) {
 					return ctx.connection.rpc.call(CHANNEL, RPC_NAMESPACE + '/' + endpoint, payload);
@@ -230,13 +248,13 @@
 				 * @returns {object|null} the rendered control.
 				 */
 				function AgyControl() {
-					var stateHook = React.useState(null);
-					var view = stateHook[0];
-					var setView = stateHook[1];
+					var viewHook = React.useState(null);
+					var view = viewHook[0];
+					var setView = viewHook[1];
 
 					var errorHook = React.useState('');
-					var errorText = errorHook[0];
-					var setError = errorHook[1];
+					var loadError = errorHook[0];
+					var setLoadError = errorHook[1];
 
 					var openHook = React.useState(false);
 					var open = openHook[0];
@@ -246,7 +264,11 @@
 					var busy = busyHook[0];
 					var setBusy = busyHook[1];
 
-					var snapshotHook = React.useState({ status: 'idle', value: null, error: '' });
+					var hoverHook = React.useState('');
+					var hover = hoverHook[0];
+					var setHover = hoverHook[1];
+
+					var snapshotHook = React.useState({ status: 'idle', value: null });
 					var snapshot = snapshotHook[0];
 					var setSnapshot = snapshotHook[1];
 
@@ -256,72 +278,87 @@
 
 					var chipRef = React.useRef(null);
 					var panelRef = React.useRef(null);
+					var caretRef = React.useRef(null);
 					var alive = React.useRef(true);
 
-					// Load the mode state once; it is process-wide and cheap.
-					React.useEffect(function () {
-						alive.current = true;
+					/** Read the mode state; also the retry path for a failed load. */
+					var loadState = React.useCallback(function () {
+						setLoadError('');
 						rpc('state', null)
 							.then(function (result) {
 								if (!alive.current) return;
-								if (result && result.ok === true) {
-									setView(result.value);
-								} else {
-									setError((result && result.error && result.error.message) || t('error'));
-								}
+								if (result && result.ok === true) setView(result.value);
+								else setLoadError((result && result.error && result.error.message) || t('error'));
 							})
 							.catch(function (error) {
 								if (!alive.current) return;
-								setError(String((error && error.message) || error));
+								setLoadError(String((error && error.message) || error));
 							});
-						return function () { alive.current = false; };
 					}, []);
 
-					// The panel reads models and quota only while it is open.
+					React.useEffect(function () {
+						alive.current = true;
+						loadState();
+						return function () { alive.current = false; };
+					}, [loadState]);
+
+					/** Models and quota are read only while the panel is open. */
 					var loadSnapshot = React.useCallback(function (refresh) {
-						setSnapshot({ status: 'loading', value: snapshot.value, error: '' });
+						setSnapshot(function (previous) { return { status: 'loading', value: previous.value }; });
 						rpc('snapshot', { refresh: refresh === true })
 							.then(function (result) {
 								if (!alive.current) return;
 								if (result && result.ok === true) {
+									var value = result.value;
 									setView({
-										enabled: result.value.enabled,
-										model: result.value.model,
-										effort: result.value.effort,
-										efforts: result.value.efforts,
-										autoApprove: result.value.autoApprove,
-										promptTimeoutSeconds: result.value.promptTimeoutSeconds,
-										cli: result.value.cli,
+										enabled: value.enabled,
+										model: value.model,
+										effort: value.effort,
+										efforts: value.efforts,
+										autoApprove: value.autoApprove,
+										promptTimeoutSeconds: value.promptTimeoutSeconds,
+										cli: value.cli,
 									});
-									setSnapshot({ status: 'ready', value: result.value, error: '' });
+									setLoadError('');
+									setSnapshot({ status: 'ready', value: value });
 								} else {
-									setSnapshot({
-										status: 'error',
-										value: snapshot.value,
-										error: (result && result.error && result.error.message) || t('error'),
+									setSnapshot(function (previous) {
+										return { status: 'error', value: previous.value, error: (result && result.error && result.error.message) || t('error') };
 									});
 								}
 							})
 							.catch(function (error) {
 								if (!alive.current) return;
-								setSnapshot({ status: 'error', value: snapshot.value, error: String((error && error.message) || error) });
+								setSnapshot(function (previous) {
+									return { status: 'error', value: previous.value, error: String((error && error.message) || error) };
+								});
 							});
-					}, [snapshot.value]);
+					}, []);
 
 					React.useEffect(function () {
 						if (!open) return undefined;
 						loadSnapshot(false);
 						return undefined;
-					}, [open]);
+					}, [open, loadSnapshot]);
 
-					// Anchor the portal above the chip and keep it there.
+					// Anchor the portal above the chip and keep it there; closing when
+					// the composer hides its tool row (zero-size anchor) avoids a panel
+					// floating over the conversation.
 					React.useEffect(function () {
 						if (!open) return undefined;
 						var place = function () {
 							var node = chipRef.current;
 							if (!node) return;
 							var rect = node.getBoundingClientRect();
-							setAnchor({ left: rect.left, bottom: window.innerHeight - rect.top + 8 });
+							if (rect.width === 0 && rect.height === 0) {
+								setOpen(false);
+								return;
+							}
+							setAnchor({
+								left: rect.left,
+								bottom: window.innerHeight - rect.top + 8,
+								maxHeight: Math.max(180, rect.top - 16),
+							});
 						};
 						place();
 						window.addEventListener('resize', place);
@@ -332,7 +369,21 @@
 						};
 					}, [open]);
 
-					// Outside click and Escape close the panel.
+					// Move focus into the panel so its rows are keyboard reachable, and
+					// hand it back to the caret when the panel closes while focused.
+					React.useEffect(function () {
+						if (!open || anchor === null) return undefined;
+						var panel = panelRef.current;
+						if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+						return function () {
+							var focused = document.activeElement;
+							if (focused && focused !== document.body) return;
+							if (caretRef.current) caretRef.current.focus({ preventScroll: true });
+						};
+					}, [open, anchor]);
+
+					// Outside click and Escape close the panel; Escape is left alone
+					// when it is not ours to consume (e.g. stopping a running turn).
 					React.useEffect(function () {
 						if (!open) return undefined;
 						var onPointerDown = function (event) {
@@ -343,10 +394,17 @@
 							setOpen(false);
 						};
 						var onKeyDown = function (event) {
-							if (event.key === 'Escape') {
-								event.stopPropagation();
-								setOpen(false);
-							}
+							if (event.key !== 'Escape') return;
+							var panel = panelRef.current;
+							var chip = chipRef.current;
+							var target = event.target;
+							var mine = (panel && panel.contains(target)) || (chip && chip.contains(target));
+							if (!mine) return;
+							event.preventDefault();
+							event.stopPropagation();
+							// Escape returns focus to the caret; an outside click leaves focus
+							// wherever the user clicked.
+							closePanel();
 						};
 						document.addEventListener('mousedown', onPointerDown, true);
 						document.addEventListener('keydown', onKeyDown, true);
@@ -359,19 +417,16 @@
 					/** Push one mutation and adopt the returned state. */
 					var mutate = function (patch) {
 						setBusy(true);
-						setError('');
+						setLoadError('');
 						return rpc('set', patch)
 							.then(function (result) {
 								if (!alive.current) return;
-								if (result && result.ok === true) {
-									setView(result.value);
-								} else {
-									setError((result && result.error && result.error.message) || t('error'));
-								}
+								if (result && result.ok === true) setView(result.value);
+								else setLoadError((result && result.error && result.error.message) || t('error'));
 							})
 							.catch(function (error) {
 								if (!alive.current) return;
-								setError(String((error && error.message) || error));
+								setLoadError(String((error && error.message) || error));
 							})
 							.then(function () {
 								if (alive.current) setBusy(false);
@@ -383,6 +438,13 @@
 
 					var enabled = view !== null && view.enabled === true;
 					var statusLabel = enabled ? t('switchOn') : t('switchOff');
+					var chipDisabled = busy || (view === null && loadError === '');
+
+					/** Close the panel and hand keyboard focus back to the caret. */
+					var closePanel = function () {
+						setOpen(false);
+						if (caretRef.current) caretRef.current.focus({ preventScroll: true });
+					};
 
 					var chip = h(
 						'button',
@@ -390,28 +452,32 @@
 							type: 'button',
 							role: 'switch',
 							'aria-checked': enabled ? 'true' : 'false',
-							'aria-label': statusLabel,
-							title: statusLabel + ' — ' + t('openMenu'),
-							disabled: view === null || busy,
+							'aria-label': t('title'),
+							title: t('chipTitle') + ' — ' + statusLabel,
+							disabled: chipDisabled,
 							style: chipStyle({
-								color: enabled ? T.brand : T.secondary,
-								background: enabled ? T.hover : 'transparent',
+								color: loadError !== '' && view === null ? T.error : (enabled ? T.accent : T.secondary),
+								background: hover === 'chip' && !chipDisabled ? T.hover : 'transparent',
 							}),
 							onMouseDown: keepFocus,
+							onMouseEnter: function () { setHover('chip'); },
+							onMouseLeave: function () { setHover(''); },
 							onClick: function () {
 								if (view === null) return;
 								void mutate({ enabled: !enabled });
 							},
 						},
 						glyph(ICON.delegate, 14, 1.3),
-						h('span', null, t('on')),
+						h('span', { className: NARROW_LABEL_CLASS }, t('on')),
 						h('span', {
 							style: {
 								width: '6px',
 								height: '6px',
 								borderRadius: '50%',
-								background: enabled ? T.brand : T.idle,
 								marginLeft: '1px',
+								background: loadError !== '' && view === null
+									? T.error
+									: (enabled ? T.accent : T.idle),
 							},
 						}),
 					);
@@ -419,28 +485,48 @@
 					var caret = h(
 						'button',
 						{
+							ref: caretRef,
 							type: 'button',
 							'aria-label': t('openMenu'),
 							'aria-haspopup': 'dialog',
 							'aria-expanded': open ? 'true' : 'false',
 							title: t('openMenu'),
-							disabled: view === null,
 							style: chipStyle({
 								width: '22px',
 								height: '28px',
 								justifyContent: 'center',
 								padding: '0',
 								color: T.caption,
-								background: open ? T.hover : 'transparent',
+								background: hover === 'caret' || open ? T.hover : 'transparent',
 							}),
 							onMouseDown: keepFocus,
+							onMouseEnter: function () { setHover('caret'); },
+							onMouseLeave: function () { setHover(''); },
 							onClick: function () { setOpen(!open); },
 						},
 						glyph(ICON.chevron, 12, 1.4),
 					);
 
+					/** Move focus among the panel's rows with the arrow keys. */
+					var onPanelKeyDown = function (event) {
+						if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+						var panel = panelRef.current;
+						if (!panel) return;
+						var rows = Array.prototype.slice.call(
+							panel.querySelectorAll('button:not([disabled])'),
+						);
+						if (rows.length === 0) return;
+						var index = rows.indexOf(document.activeElement);
+						var next = event.key === 'ArrowDown'
+							? (index + 1) % rows.length
+							: (index <= 0 ? rows.length - 1 : index - 1);
+						event.preventDefault();
+						rows[next].focus();
+					};
+
 					var panel = null;
 					if (open && anchor !== null) {
+						var width = 352;
 						panel = ReactDOM.createPortal(
 							h(
 								'div',
@@ -448,17 +534,18 @@
 									ref: panelRef,
 									role: 'dialog',
 									'aria-label': t('title'),
+									tabIndex: -1,
+									onKeyDown: onPanelKeyDown,
 									style: {
 										position: 'fixed',
-										left: Math.max(8, Math.min(anchor.left, (window.innerWidth || 720) - 348)) + 'px',
+										left: Math.max(8, Math.min(anchor.left, (window.innerWidth || 720) - width - 16)) + 'px',
 										bottom: anchor.bottom + 'px',
 										zIndex: 70,
-										width: '340px',
+										width: width + 'px',
 										maxWidth: 'calc(100vw - 16px)',
-										maxHeight: '70vh',
 										overflowY: 'auto',
 										padding: '10px 12px 12px',
-										borderRadius: '12px',
+										borderRadius: T.radiusMd,
 										border: '1px solid ' + T.divider,
 										background: T.overlay,
 										boxShadow: T.shadow,
@@ -468,6 +555,8 @@
 										lineHeight: '1.45',
 										textAlign: 'left',
 										whiteSpace: 'normal',
+										outline: 'none',
+										...(anchor.maxHeight ? { maxHeight: anchor.maxHeight + 'px' } : { maxHeight: '70vh' }),
 									},
 								},
 								renderPanel(),
@@ -487,8 +576,8 @@
 									justifyContent: 'space-between',
 									gap: '8px',
 									marginTop: '10px',
-									marginBottom: '4px',
-									color: T.secondary,
+									marginBottom: '2px',
+									color: T.tertiary,
 									fontSize: '11px',
 									fontWeight: 600,
 									letterSpacing: '0.02em',
@@ -501,6 +590,7 @@
 
 					/** One selectable row used by both pickers. */
 					function optionRow(key, label, detail, selected, onPick) {
+						var hovered = hover === 'opt:' + key;
 						return h(
 							'button',
 							{
@@ -512,15 +602,18 @@
 								title: detail || label,
 								onMouseDown: keepFocus,
 								onClick: onPick,
+								onMouseEnter: function () { setHover('opt:' + key); },
+								onMouseLeave: function () { setHover(''); },
 								style: {
 									display: 'flex',
 									alignItems: 'center',
 									gap: '6px',
 									width: '100%',
-									padding: '4px 6px',
+									minHeight: '30px',
+									padding: '4px 8px',
 									border: 'none',
 									borderRadius: T.radius,
-									background: selected ? T.selected : 'transparent',
+									background: selected ? T.selected : (hovered ? T.hover : 'transparent'),
 									color: selected ? T.label : T.secondary,
 									fontFamily: T.font,
 									fontSize: '12px',
@@ -528,14 +621,8 @@
 									textAlign: 'left',
 									cursor: 'pointer',
 								},
-								onMouseEnter: function (event) {
-									if (!selected) event.currentTarget.style.background = T.hover;
-								},
-								onMouseLeave: function (event) {
-									if (!selected) event.currentTarget.style.background = 'transparent';
-								},
 							},
-							h('span', { style: { width: '12px', flex: '0 0 auto', color: T.brand } },
+							h('span', { style: { width: '12px', flex: '0 0 auto', color: T.accent } },
 								selected ? glyph(ICON.check, 12, 1.6) : null),
 							h('span', { style: { flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } }, label),
 							detail
@@ -544,7 +631,7 @@
 						);
 					}
 
-					/** The small on/off track used by the panel's switch row. */
+					/** The on/off track used by the panel's switch row. */
 					function switchTrack(isOn) {
 						return h(
 							'span',
@@ -556,7 +643,7 @@
 									width: '28px',
 									height: '16px',
 									borderRadius: '999px',
-									background: isOn ? T.brand : T.hover,
+									background: isOn ? T.accent : T.hover,
 									transition: 'background 120ms ease',
 								},
 							},
@@ -575,18 +662,21 @@
 						);
 					}
 
-					/** Panel body. */
+					/** Panel body; a Fragment keeps the array children keyless-safe. */
 					function renderPanel() {
 						var snap = snapshot.value || {};
-						var models = snap.models || { items: [], error: '' };
-						var usage = snap.usage || { items: [], error: '' };
+						var models = Object.assign({ items: [], error: '' }, snap.models || {});
+						var usage = Object.assign({ items: [], error: '' }, snap.usage || {});
 						var efforts = (view && view.efforts) || ['low', 'medium', 'high', 'xhigh', 'max'];
+						var modelItems = Array.isArray(models.items) ? models.items : [];
+						var usageItems = Array.isArray(usage.items) ? usage.items : [];
+						var loading = snapshot.status === 'loading';
 
 						var header = h(
 							'div',
 							{ style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px' } },
 							h('div', { style: { fontWeight: 600, fontSize: '13px' } }, t('title')),
-							h('div', { style: { color: enabled ? T.brand : T.caption } }, statusLabel),
+							h('div', { style: { color: enabled ? T.accent : T.caption } }, statusLabel),
 						);
 
 						var toggleRow = h(
@@ -595,9 +685,12 @@
 								type: 'button',
 								role: 'switch',
 								'aria-checked': enabled ? 'true' : 'false',
+								'aria-label': t('toggleRow'),
 								disabled: busy,
 								onMouseDown: keepFocus,
 								onClick: function () { void mutate({ enabled: !enabled }); },
+								onMouseEnter: function () { setHover('toggle'); },
+								onMouseLeave: function () { setHover(''); },
 								style: {
 									display: 'flex',
 									alignItems: 'center',
@@ -606,8 +699,8 @@
 									marginTop: '8px',
 									padding: '8px',
 									border: '1px solid ' + T.border,
-									borderRadius: '8px',
-									background: 'transparent',
+									borderRadius: T.radiusMd,
+									background: hover === 'toggle' ? T.hover : 'transparent',
 									color: T.label,
 									fontFamily: T.font,
 									fontSize: '12px',
@@ -624,32 +717,33 @@
 							),
 						);
 
-						var modelRows = [];
-						modelRows.push(optionRow(
-							'default',
-							t('modelDefault'),
-							'',
-							(view && view.model) === '',
-							function () { void mutate({ model: '' }); },
-						));
-						(models.items || []).forEach(function (item) {
-							modelRows.push(optionRow(
-								item.id,
-								item.label || item.id,
-								item.id,
-								view && view.model === item.id,
-								function () { void mutate({ model: item.id }); },
-							));
-						});
-
-						var modelBlock = models.items && models.items.length > 0
-							? h('div', { role: 'menu' }, modelRows)
-							: h(
+						var modelBlock;
+						if (modelItems.length > 0) {
+							modelBlock = h(
 								'div',
-								{ style: { color: models.error ? T.error : T.secondary, padding: '2px 6px' } },
-								snapshot.status === 'loading' && !models.items.length
-									? t('modelLoading')
-									: (models.error || t('modelEmpty')),
+								{ role: 'menu' },
+								optionRow(
+									'default',
+									t('modelDefault'),
+									'',
+									(view && view.model) === '',
+									function () { void mutate({ model: '' }); },
+								),
+								modelItems.map(function (item) {
+									return optionRow(
+										item.id,
+										item.label || item.id,
+										item.id,
+										view && view.model === item.id,
+										function () { void mutate({ model: item.id }); },
+									);
+								}),
+							);
+						} else {
+							modelBlock = h(
+								'div',
+								{ style: { color: models.error ? T.error : T.secondary, padding: '2px 8px' } },
+								loading ? t('modelLoading') : (models.error || t('modelEmpty')),
 								models.error
 									? h(
 										'button',
@@ -661,7 +755,7 @@
 												marginLeft: '6px',
 												border: 'none',
 												background: 'transparent',
-												color: T.brand,
+												color: T.accent,
 												font: 'inherit',
 												cursor: 'pointer',
 												textDecoration: 'underline',
@@ -671,6 +765,7 @@
 									)
 									: null,
 							);
+						}
 
 						var effortChips = h(
 							'div',
@@ -680,22 +775,26 @@
 									var value = pair[0];
 									var label = pair[1];
 									var selected = (view && view.effort) === value;
+									var key = 'effort-' + (value || 'default');
 									return h(
 										'button',
 										{
-											key: 'effort-' + (value || 'default'),
+											key: key,
 											type: 'button',
 											role: 'radio',
 											'aria-checked': selected ? 'true' : 'false',
 											disabled: busy,
 											onMouseDown: keepFocus,
 											onClick: function () { void mutate({ effort: value }); },
+											onMouseEnter: function () { setHover('eff:' + key); },
+											onMouseLeave: function () { setHover(''); },
 											style: {
-												border: '1px solid ' + (selected ? T.brand : T.border),
+												border: '1px solid ' + (selected ? T.accent : T.border),
 												borderRadius: '999px',
 												padding: '2px 8px',
-												background: selected ? T.hover : 'transparent',
-												color: selected ? T.brand : T.secondary,
+												minHeight: '24px',
+												background: selected ? T.selected : (hover === 'eff:' + key ? T.hover : 'transparent'),
+												color: selected ? T.accent : T.secondary,
 												fontFamily: T.font,
 												fontSize: '11px',
 												fontWeight: selected ? 600 : 400,
@@ -707,12 +806,18 @@
 								}),
 						);
 
-						var quotaRows = (usage.items || []).map(function (row, index) {
+						var quotaRows = usageItems.map(function (row, index) {
 							return h(
 								'div',
 								{
 									key: 'usage-' + index,
-									style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px', padding: '2px 0' },
+									style: {
+										display: 'flex',
+										alignItems: 'baseline',
+										justifyContent: 'space-between',
+										gap: '8px',
+										padding: '2px 0',
+									},
 								},
 								h(
 									'span',
@@ -722,13 +827,20 @@
 								),
 								h(
 									'span',
-									{ style: { flex: '0 0 auto', fontVariantNumeric: 'tabular-nums', color: percentColor(row.percent), fontWeight: 600 } },
+									{
+										style: {
+											flex: '0 0 auto',
+											fontVariantNumeric: 'tabular-nums',
+											color: percentColor(row.percent),
+											fontWeight: 600,
+										},
+									},
 									Number.isFinite(row.percent) ? row.percent + '%' : '—',
 									row.resetsAt
 										? h(
 											'span',
 											{ style: { color: T.caption, fontWeight: 400, marginLeft: '6px' } },
-											formatMoment(row.resetsAt) + ' ' + t('quotaReset'),
+											t('quotaReset') + ' ' + formatMoment(row.resetsAt),
 										)
 										: null,
 								),
@@ -740,17 +852,58 @@
 							: h(
 								'div',
 								{ style: { color: usage.error ? T.error : T.secondary, padding: '2px 0' } },
-								snapshot.status === 'loading' && !quotaRows.length ? t('quotaLoading') : (usage.error || t('quotaEmpty')),
+								loading ? t('quotaLoading') : (usage.error || t('quotaEmpty')),
 							);
 
 						var cli = (view && view.cli) || {};
 						var cliText = cli.found === false
 							? t('cliMissing')
-							: (cli.usesPath ? t('cliOnPath') : (cli.path || ''));
+							: (cli.path || t('cliUnverified'));
 
-						return [
+						var errorBlock = loadError === ''
+							? null
+							: h(
+								'div',
+								{
+									role: 'alert',
+									style: {
+										display: 'flex',
+										alignItems: 'baseline',
+										justifyContent: 'space-between',
+										gap: '8px',
+										marginTop: '8px',
+										padding: '6px 8px',
+										borderRadius: T.radius,
+										background: 'var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.04))',
+										color: T.error,
+									},
+								},
+								h('span', { style: { minWidth: 0 } }, loadError),
+								h(
+									'button',
+									{
+										type: 'button',
+										onMouseDown: keepFocus,
+										onClick: function () { loadState(); loadSnapshot(true); },
+										style: {
+											flex: '0 0 auto',
+											border: 'none',
+											background: 'transparent',
+											color: T.accent,
+											font: 'inherit',
+											fontWeight: 600,
+											cursor: 'pointer',
+										},
+									},
+									t('retry'),
+								),
+							);
+
+						return h(
+							React.Fragment,
+							null,
 							header,
-							errorText ? h('div', { role: 'alert', style: { color: T.error, marginTop: '6px' } }, errorText) : null,
+							errorBlock,
 							toggleRow,
 							sectionTitle(t('model')),
 							modelBlock,
@@ -762,13 +915,13 @@
 									'button',
 									{
 										type: 'button',
-										disabled: snapshot.status === 'loading',
+										disabled: loading,
 										onMouseDown: keepFocus,
 										onClick: function () { loadSnapshot(true); },
 										style: {
 											border: 'none',
 											background: 'transparent',
-											color: T.brand,
+											color: T.accent,
 											font: 'inherit',
 											fontWeight: 600,
 											cursor: 'pointer',
@@ -791,19 +944,19 @@
 										gap: '8px',
 									},
 								},
-								h('span', { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } },
-									t('cli') + ': ' + cliText),
+								h(
+									'span',
+									{ style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }, title: t('cli') + ': ' + cliText },
+									t('cli') + ': ' + cliText,
+								),
 								h('span', { style: { flex: '0 0 auto' } }, t('note')),
 							),
-						];
+						);
 					}
 
 					return h(
 						'span',
-						{
-							ref: chipRef,
-							style: { display: 'inline-flex', alignItems: 'center' },
-						},
+						{ ref: chipRef, style: { display: 'inline-flex', alignItems: 'center' } },
 						chip,
 						caret,
 						panel,

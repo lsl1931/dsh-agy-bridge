@@ -35,6 +35,7 @@
  */
 
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 /** Cordis plugin name. */
 export const name = 'agy-mode';
@@ -313,33 +314,62 @@ export function apply(ctx, config) {
     usage: { at: 0, items: [], error: '', pending: null },
   };
 
-  /** Resolved executable path, or '' when it has not been resolved yet. */
-  let executable = '';
+  /** Resolved executable facts, or null before the first resolution. */
+  let resolvedExecutable = null;
 
   // ---- agy process layer ---------------------------------------------------
 
   /**
-   * Resolve the agy binary: configured path, then the Windows install location,
-   * then a bare name for the subprocess provider's PATH lookup.
+   * Find a bare command on PATH, so the menu can say whether agy is installed
+   * instead of claiming a PATH hit that the spawn would then fail on.
    *
-   * @returns {string} an absolute path or a bare command name.
+   * @param {string} command - bare executable name.
+   * @returns {string} the absolute path, or '' when nothing matches.
+   */
+  const probePath = (command) => {
+    const separator = process.platform === 'win32' ? ';' : ':';
+    const extensions = process.platform === 'win32'
+      ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';').filter((ext) => ext !== '')
+      : [''];
+    for (const directory of (process.env.PATH ?? '').split(separator)) {
+      if (directory === '') continue;
+      for (const extension of extensions) {
+        const candidate = join(directory, `${command}${extension}`);
+        if (existsSync(candidate)) return candidate;
+      }
+    }
+    return '';
+  };
+
+  /**
+   * Resolve the agy binary: configured path, then the Windows install location,
+   * then PATH. Each result carries whether the file was actually verified.
+   *
+   * @returns {{path: string, usesPath: boolean, found: boolean}} resolution facts.
    */
   const resolveExecutable = () => {
-    if (executable !== '') return executable;
+    if (resolvedExecutable !== null) return resolvedExecutable;
     if (settings.executablePath !== '') {
-      executable = settings.executablePath;
-      return executable;
+      resolvedExecutable = {
+        path: settings.executablePath,
+        usesPath: false,
+        found: existsSync(settings.executablePath),
+      };
+      return resolvedExecutable;
     }
     const localAppData = process.env.LOCALAPPDATA;
     if (typeof localAppData === 'string' && localAppData !== '') {
-      const candidate = `${localAppData}\\agy\\bin\\agy.exe`;
+      const candidate = join(localAppData, 'agy', 'bin', 'agy.exe');
       if (existsSync(candidate)) {
-        executable = candidate;
-        return executable;
+        resolvedExecutable = { path: candidate, usesPath: false, found: true };
+        return resolvedExecutable;
       }
     }
-    executable = 'agy';
-    return executable;
+    const onPath = probePath('agy');
+    resolvedExecutable = onPath !== ''
+      ? { path: onPath, usesPath: true, found: true }
+      : { path: 'agy', usesPath: true, found: false };
+    return resolvedExecutable;
   };
 
   /**
@@ -351,9 +381,9 @@ export function apply(ctx, config) {
    * @returns {Promise<{code: number|null, signal: string|null, stdout: string, stderr: string, lossy: boolean}>} run facts.
    */
   const spawnCli = async (args, cwd, signal) => {
-    const exe = resolveExecutable();
+    const target = resolveExecutable();
     const handle = ctx.subprocess.spawn({
-      argv: [exe, ...args],
+      argv: [target.path, ...args],
       cwd,
       stdio: {
         // Detached stdin: an inherited pipe makes `agy --print` hang forever.
@@ -384,7 +414,12 @@ export function apply(ctx, config) {
   /** Cached or fresh `agy models` rows. */
   const readModels = async (signal) => {
     const now = Date.now();
-    if (cache.models.items.length > 0 && now - cache.models.at < settings.modelsCacheMs) return cache.models;
+    // A failed read is cached too, but briefly: reopening the menu should not
+    // re-spawn two failing CLIs every time.
+    const ttl = cache.models.items.length > 0
+      ? settings.modelsCacheMs
+      : Math.min(settings.modelsCacheMs, 15000);
+    if (cache.models.at > 0 && now - cache.models.at < ttl) return cache.models;
     if (cache.models.pending !== null) return cache.models.pending;
     cache.models.pending = (async () => {
       try {
@@ -412,7 +447,10 @@ export function apply(ctx, config) {
   /** Cached or fresh `agy usage` rows. */
   const readUsage = async (signal) => {
     const now = Date.now();
-    if (cache.usage.items.length > 0 && now - cache.usage.at < settings.usageCacheMs) return cache.usage;
+    const ttl = cache.usage.items.length > 0
+      ? settings.usageCacheMs
+      : Math.min(settings.usageCacheMs, 15000);
+    if (cache.usage.at > 0 && now - cache.usage.at < ttl) return cache.usage;
     if (cache.usage.pending !== null) return cache.usage.pending;
     cache.usage.pending = (async () => {
       try {
@@ -441,9 +479,8 @@ export function apply(ctx, config) {
 
   /** Just enough to render the switch without spawning anything. */
   const cliInfo = () => {
-    const exe = resolveExecutable();
-    const absolute = exe !== 'agy';
-    return { path: exe, found: absolute ? existsSync(exe) : true, usesPath: !absolute };
+    const target = resolveExecutable();
+    return { path: target.path, found: target.found, usesPath: target.usesPath };
   };
 
   /** The state every client surface renders. */
@@ -463,8 +500,7 @@ export function apply(ctx, config) {
       cache.models.at = 0;
       cache.usage.at = 0;
     }
-    const models = await readModels(signal);
-    const usage = await readUsage(signal);
+    const [models, usage] = await Promise.all([readModels(signal), readUsage(signal)]);
     return {
       ...stateView(),
       models: { items: models.items, error: models.error, at: models.at },
@@ -472,22 +508,26 @@ export function apply(ctx, config) {
     };
   };
 
-  /** Validate and apply one client mutation. */
+  /** Validate one client mutation, then commit it: a rejected call changes nothing. */
   const applySet = (payload) => {
     const body = payload && typeof payload === 'object' ? payload : {};
-    if (typeof body.enabled === 'boolean') state.enabled = body.enabled;
+    const next = { ...state };
+    if (typeof body.enabled === 'boolean') next.enabled = body.enabled;
     if (typeof body.model === 'string') {
       const model = body.model.trim();
       if (model.length > 100) return rpcError('bad-request', 'model id is too long');
-      state.model = model;
+      next.model = model;
     }
     if (typeof body.effort === 'string') {
       const effort = body.effort.trim();
       if (effort !== '' && !EFFORTS.includes(effort)) {
         return rpcError('bad-request', `effort must be one of ${EFFORTS.join(', ')} or empty`);
       }
-      state.effort = effort;
+      next.effort = effort;
     }
+    state.enabled = next.enabled;
+    state.model = next.model;
+    state.effort = next.effort;
     return { ok: true, value: stateView() };
   };
 
@@ -634,7 +674,7 @@ export function apply(ctx, config) {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (/ENOENT|not found|cannot find|no such file/i.test(message)) {
-          throw new Error(`agy: 找不到 agy 可执行文件（${resolveExecutable()}）。请在插件配置里设置 executablePath。`);
+          throw new Error(`agy: 找不到 agy 可执行文件（${resolveExecutable().path}）。请在插件配置里设置 executablePath。`);
         }
         throw new Error(`agy: 启动失败：${message}`);
       }

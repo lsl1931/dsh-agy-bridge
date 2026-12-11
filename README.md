@@ -24,8 +24,9 @@ When AGY mode is **on**, every request goes through the external CLI:
 When AGY mode is **off**, the `agy` tool is not even in the model's tool schema
 and DSH answers by itself, exactly as before.
 
-The switch is process-wide (every session) and lasts for this DSH run: it
-always starts off, which makes it safe to restart.
+The switch is process-wide (every session) and in-memory: it starts from the
+configured default (`off`), and a restart returns to that default, which makes
+it safe to leave enabled by accident.
 
 ## The panel
 
@@ -55,7 +56,7 @@ In the profile's patch layer (`cordis.patch.yml`):
 - id: agy-mode
   name: 'dsh-agy-mode'
   config:
-    enabled: false                # start with the mode on
+    enabled: false                # start with the mode already on
     model: ''                     # '' = agy's default model
     effort: ''                    # '' | low | medium | high | xhigh | max
     autoApprove: true             # pass --dangerously-skip-permissions
