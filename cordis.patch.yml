@@ -1,0 +1,28 @@
+# dsh-agy-mode bundle patch: mounts the AGY mode switch into a dsh profile.
+#
+# Every default below can be overridden from a profile's own patch layer:
+#   - id: agy-mode
+#     name: 'dsh-agy-mode'
+#     config:
+#       autoApprove: false
+#
+- insert:
+    - id: agy-mode
+      name: 'dsh-agy-mode'
+      config:
+        # Start with AGY mode off: the switch is a deliberate per-run choice.
+        enabled: false
+        # Empty means "let agy decide" (its own default model / effort).
+        model: ''
+        effort: ''
+        # Pass --dangerously-skip-permissions so agy can edit files and run
+        # commands without a human at its prompt. Set false to keep agy's own
+        # auto/default permission mode.
+        autoApprove: true
+        # Empty means: resolve %LOCALAPPDATA%\agy\bin\agy.exe on Windows, then
+        # fall back to a bare `agy` on PATH.
+        executablePath: ''
+        # agy-side turn limit, forwarded as --print-timeout.
+        promptTimeoutSeconds: 900
+        # Hard cap for the whole tool call, slightly above the agy-side limit.
+        toolTimeoutMs: 960000

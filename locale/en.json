@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AGY mode",
+    "description": "Adds an AGY switch at the left of the composer tool row (beside the permission chip). When on, each request is first summarized into a task brief and then handed to the local agy CLI (Google Antigravity); its answer comes back into the conversation. When off, DSH answers on its own as usual. The switch menu also picks the agy model and reasoning effort and shows the plan's weekly quota. The switch lasts for this DSH run only and starts off."
+  }
+}
