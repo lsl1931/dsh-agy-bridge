@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icon.svg" width="72" height="72" alt="AGY 模式图标">
+  <img src="https://raw.githubusercontent.com/lsl1931/dsh-agy-mode/main/icon.svg" width="72" height="72" alt="AGY 模式图标">
 </p>
 
 <h1 align="center">dsh-agy-mode</h1>
@@ -80,6 +80,15 @@
 3. 刷新页面（浏览器端模块需要重新加载）。
 
 ### 方式二：命令行
+
+直接从 GitHub 装（本仓库没有构建步骤，装完就是源码）：
+
+```bash
+dsh plugin --profile desktop add github:lsl1931/dsh-agy-mode
+# 想固定到某一版：github:lsl1931/dsh-agy-mode#<commit>
+```
+
+或者装本地目录：
 
 ```bash
 dsh plugin --profile desktop add <本仓库的绝对路径>
