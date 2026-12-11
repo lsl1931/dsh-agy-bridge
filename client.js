@@ -66,7 +66,7 @@
 					openMenu: '设置',
 					chipTitle: '点击开关 AGY 模式 · 点箭头打开设置（对所有会话生效）',
 					toggleRow: '调用 AGY CLI',
-					toggleHint: '开启后：先把需求总结成任务说明，再交给 agy 执行。对所有会话生效，重启后回到关闭。',
+					toggleHint: '开启后：先把需求总结成任务说明，再交给 agy 执行；对所有会话生效。',
 					model: '模型',
 					modelDefault: '默认（agy 决定）',
 					modelLoading: '正在读取 agy models…',
@@ -78,12 +78,16 @@
 					quotaEmpty: '没有读到额度信息',
 					quotaRefresh: '刷新',
 					quotaReset: '重置于',
+					weeklyRemaining: '周额度剩余',
+					remaining: '额度剩余',
 					cli: 'agy CLI',
 					cliMissing: '未找到，请在插件配置里设置 executablePath',
 					cliUnverified: '未验证',
 					error: '连接宿主失败',
 					retry: '重试',
 					note: '每次多一次 agy 调用，消耗 agy 额度。',
+					stateOn: '已开启',
+					stateOff: '已关闭',
 				},
 				en: {
 					on: 'AGY',
@@ -105,12 +109,16 @@
 					quotaEmpty: 'No quota reported',
 					quotaRefresh: 'Refresh',
 					quotaReset: '· resets',
+					weeklyRemaining: 'weekly remaining',
+					remaining: 'remaining',
 					cli: 'agy CLI',
 					cliMissing: 'not found — set executablePath in the plugin config',
 					cliUnverified: 'unverified',
 					error: 'Could not reach the host',
 					retry: 'Retry',
 					note: 'Each turn adds one agy run and spends agy quota.',
+					stateOn: 'On',
+					stateOff: 'Off',
 				},
 			};
 
@@ -131,10 +139,14 @@
 				divider: 'var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1))',
 				hover: 'var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.06))',
 				selected: 'var(--dsw-alias-interactive-bg-active, rgba(0, 0, 0, 0.08))',
-				overlay: 'var(--dsw-specific-menu, var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-1, #fff)))',
-				shadow: 'var(--dsw-elevation-prominent, var(--dsw-elevation-panel, 0 8px 24px rgba(0, 0, 0, 0.16)))',
+				// The shipped menu surface is translucent on purpose; it is only
+				// legible together with the menu backdrop blur, so both are applied.
+				overlay: 'var(--dsw-specific-menu, var(--dsw-alias-bg-overlay, #fff))',
+				shadow: 'var(--dsw-elevation-panel, 0 8px 24px rgba(0, 0, 0, 0.18))',
+				blur: 'var(--dsw-menu-backdrop-filter, blur(12px) saturate(140%))',
 				radius: 'var(--dsw-radius-sm, 6px)',
 				radiusMd: 'var(--dsw-radius-md, 8px)',
+				radiusLg: 'var(--dsw-radius-lg, 12px)',
 			};
 
 			/** Chip button: the same box as the permission trigger next to it. */
@@ -144,7 +156,7 @@
 					alignItems: 'center',
 					gap: '4px',
 					height: '28px',
-					padding: '0 4px 0 8px',
+					padding: '0 6px 0 8px',
 					border: 'none',
 					borderRadius: T.radius,
 					background: 'transparent',
@@ -180,8 +192,43 @@
 				}
 			}
 
+			/** Compact instant for a quota row, where horizontal space is scarce. */
+			function formatShortMoment(value) {
+				if (!value) return '';
+				var date = new Date(String(value));
+				if (Number.isNaN(date.getTime())) return '';
+				try {
+					return date.toLocaleString(undefined, {
+						month: 'short',
+						day: 'numeric',
+						hour: '2-digit',
+						minute: '2-digit',
+					});
+				} catch (error) {
+					return formatMoment(value);
+				}
+			}
+
+			/** Map the quota labels agy prints onto this plugin's own vocabulary. */
+			var QUOTA_LABEL_KEYS = {
+				'Weekly Limit Remaining': 'weeklyRemaining',
+				'Limit Remaining': 'remaining',
+			};
+
+			/**
+			 * Localize one quota bucket label, falling back to agy's raw text for
+			 * labels this plugin does not know yet.
+			 *
+			 * @param {object} row - one parsed usage row.
+			 * @param {Function} t - locale lookup.
+			 * @returns {string} the display label.
+			 */
+			function localizedQuotaLabel(row, t) {
+				var key = QUOTA_LABEL_KEYS[row.label];
+				return key === undefined ? row.label : t(key);
+			}
+
 			var ICON = {
-				delegate: 'M3.2 2.1h4.4c.5 0 .9.4.9.9v4.4c0 .5-.4.9-.9.9H4.9l2.6 2.6a.75.75 0 0 1-1.06 1.06L3.8 9.3v2.7c0 .5-.4.9-.9.9H2.1',
 				chevron: 'M3.4 5.6 6 8.2l2.6-2.6',
 				check: 'M3 6.4 5.1 8.5 9 4.3',
 			};
@@ -205,6 +252,37 @@
 						strokeLinecap: 'round',
 						strokeLinejoin: 'round',
 					}),
+				);
+			}
+
+			/**
+			 * The chip's own mark: a small terminal window with a prompt chevron.
+			 * Built from separate shapes instead of one hand-written path so it
+			 * stays legible at 14px, where a single complex path turns to mush.
+			 *
+			 * @param {number} size - rendered edge length in pixels.
+			 * @returns {object} the svg element.
+			 */
+			function terminalGlyph(size) {
+				var stroke = {
+					fill: 'none',
+					stroke: 'currentColor',
+					strokeWidth: 1.15,
+					strokeLinecap: 'round',
+					strokeLinejoin: 'round',
+				};
+				return h(
+					'svg',
+					{
+						viewBox: '0 0 12 12',
+						width: size,
+						height: size,
+						'aria-hidden': 'true',
+						style: { display: 'block', flex: '0 0 auto' },
+					},
+					h('rect', Object.assign({ x: 1.95, y: 2.7, width: 8.1, height: 6.6, rx: 1.7 }, stroke)),
+					h('path', Object.assign({ d: 'M4.1 4.95 5.45 6.05 4.1 7.15' }, stroke)),
+					h('path', Object.assign({ d: 'M6.5 7.5H8.15' }, stroke)),
 				);
 			}
 
@@ -299,6 +377,10 @@
 					React.useEffect(function () {
 						alive.current = true;
 						loadState();
+						// Warm the two slow CLI reads (agy models ~2s, agy usage ~4s)
+						// while the chip is idle, so the first panel open is instant.
+						// The host keeps its own cache; the answer here is not rendered.
+						rpc('snapshot', { refresh: false }).catch(function () {});
 						return function () { alive.current = false; };
 					}, [loadState]);
 
@@ -467,19 +549,9 @@
 								void mutate({ enabled: !enabled });
 							},
 						},
-						glyph(ICON.delegate, 14, 1.3),
+						terminalGlyph(14),
 						h('span', { className: NARROW_LABEL_CLASS }, t('on')),
-						h('span', {
-							style: {
-								width: '6px',
-								height: '6px',
-								borderRadius: '50%',
-								marginLeft: '1px',
-								background: loadError !== '' && view === null
-									? T.error
-									: (enabled ? T.accent : T.idle),
-							},
-						}),
+						chipSwitch(enabled),
 					);
 
 					var caret = h(
@@ -540,14 +612,16 @@
 										position: 'fixed',
 										left: Math.max(8, Math.min(anchor.left, (window.innerWidth || 720) - width - 16)) + 'px',
 										bottom: anchor.bottom + 'px',
-										zIndex: 70,
+										zIndex: 1100,
 										width: width + 'px',
 										maxWidth: 'calc(100vw - 16px)',
 										overflowY: 'auto',
-										padding: '10px 12px 12px',
-										borderRadius: T.radiusMd,
-										border: '1px solid ' + T.divider,
+										padding: '12px 14px 14px',
+										borderRadius: T.radiusLg,
+										border: '0',
 										background: T.overlay,
+										backdropFilter: T.blur,
+										WebkitBackdropFilter: T.blur,
 										boxShadow: T.shadow,
 										color: T.label,
 										fontFamily: T.font,
@@ -626,7 +700,18 @@
 								selected ? glyph(ICON.check, 12, 1.6) : null),
 							h('span', { style: { flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } }, label),
 							detail
-								? h('span', { style: { flex: '0 0 auto', color: T.caption, fontSize: '11px' } }, detail)
+								? h('span', {
+									style: {
+										flex: '0 0 auto',
+										color: T.caption,
+										fontSize: '10px',
+										opacity: 0.75,
+										maxWidth: '46%',
+										overflow: 'hidden',
+										textOverflow: 'ellipsis',
+										whiteSpace: 'nowrap',
+									},
+								}, detail)
 								: null,
 						);
 					}
@@ -655,7 +740,49 @@
 									width: '12px',
 									height: '12px',
 									borderRadius: '50%',
-									background: 'var(--dsw-alias-bg-base, #fff)',
+									background: '#fff',
+									transition: 'left 120ms ease',
+								},
+							}),
+						);
+					}
+
+					/**
+					 * The chip's compact switch track. A bare dot after the label read
+					 * as punctuation, so the state itself is drawn as a switch: filled
+					 * with a right-hand knob when on, outlined with a left-hand knob
+					 * when off.
+					 *
+					 * @param {boolean} isOn - whether AGY mode is on.
+					 * @returns {object} the track element.
+					 */
+					function chipSwitch(isOn) {
+						return h(
+							'span',
+							{
+								'aria-hidden': 'true',
+								style: {
+									position: 'relative',
+									flex: '0 0 auto',
+									marginLeft: '2px',
+									width: '20px',
+									height: '12px',
+									boxSizing: 'border-box',
+									borderRadius: '999px',
+									border: isOn ? '1px solid transparent' : '1px solid ' + T.divider,
+									background: isOn ? T.accent : 'transparent',
+									transition: 'background 120ms ease',
+								},
+							},
+							h('span', {
+								style: {
+									position: 'absolute',
+									top: '1px',
+									left: isOn ? '10px' : '1px',
+									width: '8px',
+									height: '8px',
+									borderRadius: '50%',
+									background: isOn ? '#fff' : T.idle,
 									transition: 'left 120ms ease',
 								},
 							}),
@@ -676,7 +803,8 @@
 							'div',
 							{ style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px' } },
 							h('div', { style: { fontWeight: 600, fontSize: '13px' } }, t('title')),
-							h('div', { style: { color: enabled ? T.accent : T.caption } }, statusLabel),
+							h('div', { style: { color: enabled ? T.accent : T.caption, fontWeight: enabled ? 600 : 400 } },
+								enabled ? t('stateOn') : t('stateOff')),
 						);
 
 						var toggleRow = h(
@@ -807,6 +935,7 @@
 						);
 
 						var quotaRows = usageItems.map(function (row, index) {
+							var quotaLabel = localizedQuotaLabel(row, t);
 							return h(
 								'div',
 								{
@@ -816,14 +945,19 @@
 										alignItems: 'baseline',
 										justifyContent: 'space-between',
 										gap: '8px',
-										padding: '2px 0',
+										padding: '3px 0',
 									},
 								},
 								h(
 									'span',
-									{ style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } },
+									{
+										title: row.group + (row.label ? ' · ' + row.label : ''),
+										style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+									},
 									h('span', { style: { color: T.label } }, row.group),
-									row.label ? h('span', { style: { color: T.secondary } }, ' · ' + row.label) : null,
+									quotaLabel !== ''
+										? h('span', { style: { color: T.secondary } }, ' · ' + quotaLabel)
+										: null,
 								),
 								h(
 									'span',
@@ -833,14 +967,15 @@
 											fontVariantNumeric: 'tabular-nums',
 											color: percentColor(row.percent),
 											fontWeight: 600,
+											whiteSpace: 'nowrap',
 										},
 									},
 									Number.isFinite(row.percent) ? row.percent + '%' : '—',
 									row.resetsAt
 										? h(
 											'span',
-											{ style: { color: T.caption, fontWeight: 400, marginLeft: '6px' } },
-											t('quotaReset') + ' ' + formatMoment(row.resetsAt),
+											{ style: { color: T.caption, fontWeight: 400 } },
+											' · ' + formatShortMoment(row.resetsAt),
 										)
 										: null,
 								),
@@ -935,21 +1070,24 @@
 								'div',
 								{
 									style: {
-										marginTop: '10px',
-										paddingTop: '8px',
+										marginTop: '12px',
+										paddingTop: '10px',
 										borderTop: '1px solid ' + T.border,
 										color: T.caption,
 										display: 'flex',
-										justifyContent: 'space-between',
-										gap: '8px',
+										flexDirection: 'column',
+										gap: '3px',
 									},
 								},
 								h(
 									'span',
-									{ style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }, title: t('cli') + ': ' + cliText },
+									{
+										title: cliText,
+										style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+									},
 									t('cli') + ': ' + cliText,
 								),
-								h('span', { style: { flex: '0 0 auto' } }, t('note')),
+								h('span', null, t('note')),
 							),
 						);
 					}

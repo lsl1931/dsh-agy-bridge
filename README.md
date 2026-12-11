@@ -9,8 +9,8 @@ DSH.
 The switch sits at the left of the composer tool row, immediately after the
 permission chip (`完全权限` / `Full access`). It has two parts:
 
-- **the switch itself** (`AGY` plus a status dot) — clicking it turns AGY mode on
-  or off;
+- **the switch itself** (a terminal glyph, the label `AGY` and a small on/off
+  track) — clicking it turns AGY mode on or off;
 - **the caret** — opens a panel with the mode switch, the agy model, the
   reasoning effort and the plan's weekly quota.
 
