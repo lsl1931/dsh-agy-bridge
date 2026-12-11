@@ -1,0 +1,7 @@
+# Keep the repo portable: one line ending in the working tree everywhere.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.webp binary
+*.ico binary

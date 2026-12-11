@@ -53,8 +53,28 @@
 			 *  (the shipped chips use the same 460px container breakpoint). */
 			var NARROW_LABEL_CLASS = 'agy-mode-label';
 
-			/** Stylesheet for the one rule React cannot express. */
-			var SHEET = '@container (max-width: 460px){.' + NARROW_LABEL_CLASS + '{display:none}}';
+			/** Scope class for focus rings, disabled styling, and spinner motion. */
+			var SCOPE_CLASS = 'agy-mode-scope';
+
+			/** Class for the independently scrollable model list. */
+			var MODELS_CLASS = 'agy-mode-models';
+
+			/** Class for the lightweight loading spinner. */
+			var SPIN_CLASS = 'agy-mode-spin';
+
+			/** Stylesheet for rules React inline styles cannot express. */
+			var SHEET = [
+				'@container (max-width: 460px){.' + NARROW_LABEL_CLASS + '{display:none}}',
+				'.' + SCOPE_CLASS + ' button:focus-visible{position:relative;z-index:1;outline:2px solid var(--dsw-focus-ring,var(--dsw-accent,var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary,#4c6ef5))));outline-offset:1px}',
+				'.' + SCOPE_CLASS + ' button:disabled{opacity:0.5;cursor:not-allowed}',
+				'.' + MODELS_CLASS + '{scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l2,rgba(0,0,0,0.22)) transparent}',
+				'.' + MODELS_CLASS + '::-webkit-scrollbar{width:5px}',
+				'.' + MODELS_CLASS + '::-webkit-scrollbar-thumb{border-radius:999px;background:var(--dsw-alias-border-l2,rgba(0,0,0,0.22))}',
+				'.' + MODELS_CLASS + '::-webkit-scrollbar-track{background:transparent}',
+				'@keyframes ' + SPIN_CLASS + '{to{transform:rotate(360deg)}}',
+				'.' + SPIN_CLASS + '{animation:' + SPIN_CLASS + ' 0.8s linear infinite}',
+				'@media (prefers-reduced-motion: reduce){.' + SPIN_CLASS + '{animation:none}}',
+			].join('');
 
 			/** Bilingual dictionaries; `locale` picks one at call time. */
 			var DICT = {
@@ -124,17 +144,17 @@
 			var T = {
 				font: 'var(--dsw-font-family, inherit)',
 				label: 'var(--dsw-alias-label-primary, inherit)',
-				secondary: 'var(--dsw-alias-label-secondary, rgba(0, 0, 0, 0.62))',
-				caption: 'var(--dsw-alias-label-caption, rgba(0, 0, 0, 0.45))',
-				tertiary: 'var(--dsw-alias-label-tertiary, rgba(0, 0, 0, 0.5))',
+				secondary: 'var(--dsw-alias-label-secondary, rgba(0, 0, 0, 0.68))',
+				caption: 'var(--dsw-alias-label-caption, rgba(0, 0, 0, 0.6))',
+				tertiary: 'var(--dsw-alias-label-tertiary, rgba(0, 0, 0, 0.6))',
 				// A real accent, not the neutral ink that `brand-primary` resolves to.
 				accent: 'var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary, #4c6ef5))',
 				error: 'var(--dsw-alias-state-error-primary, #d93025)',
 				success: 'var(--dsw-alias-state-success-primary, #188038)',
 				warn: 'var(--dsw-alias-state-warn-primary, #b06000)',
-				idle: 'var(--dsw-alias-state-idle-primary, rgba(0, 0, 0, 0.35))',
-				border: 'var(--dsw-alias-border-l1, rgba(0, 0, 0, 0.08))',
-				divider: 'var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1))',
+				idle: 'var(--dsw-alias-state-idle-primary, rgba(0, 0, 0, 0.6))',
+				border: 'var(--dsw-alias-border-l1, rgba(0, 0, 0, 0.1))',
+				divider: 'var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.14))',
 				hover: 'var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.06))',
 				selected: 'var(--dsw-alias-interactive-bg-active, rgba(0, 0, 0, 0.08))',
 				// The shipped menu surface is translucent on purpose; it is only
@@ -143,7 +163,6 @@
 				shadow: 'var(--dsw-elevation-panel, 0 8px 24px rgba(0, 0, 0, 0.18))',
 				blur: 'var(--dsw-menu-backdrop-filter, blur(12px) saturate(140%))',
 				radius: 'var(--dsw-radius-sm, 6px)',
-				radiusMd: 'var(--dsw-radius-md, 8px)',
 				radiusLg: 'var(--dsw-radius-lg, 12px)',
 			};
 
@@ -153,7 +172,7 @@
 					display: 'inline-flex',
 					alignItems: 'center',
 					gap: '4px',
-					height: '28px',
+					height: '26px',
 					padding: '0 6px 0 8px',
 					border: 'none',
 					borderRadius: T.radius,
@@ -265,6 +284,37 @@
 				);
 			}
 
+			/** Subtle rotating arc shown while host state, mutation, or snapshot reads are in flight. */
+			function spinnerGlyph(size) {
+				return h(
+					'svg',
+					{
+						viewBox: '0 0 12 12',
+						width: size,
+						height: size,
+						'aria-hidden': 'true',
+						className: SPIN_CLASS,
+						style: { display: 'block', flex: '0 0 auto' },
+					},
+					h('circle', {
+						cx: 6,
+						cy: 6,
+						r: 4.2,
+						fill: 'none',
+						stroke: 'currentColor',
+						strokeWidth: 1.4,
+						strokeOpacity: 0.25,
+					}),
+					h('path', {
+						d: 'M6 1.8A4.2 4.2 0 0 1 10.2 6',
+						fill: 'none',
+						stroke: 'currentColor',
+						strokeWidth: 1.4,
+						strokeLinecap: 'round',
+					}),
+				);
+			}
+
 			/**
 			 * Apply the plugin: register the composer control.
 			 * @param {object} ctx - client plugin context.
@@ -287,7 +337,7 @@
 					}
 				}
 
-				// One stylesheet for the narrow-composer rule; removed with the plugin.
+				// One stylesheet for rules React inline styles cannot express; removed with the plugin.
 				ctx.effect(function () {
 					var node = document.createElement('style');
 					node.textContent = SHEET;
@@ -328,6 +378,10 @@
 					var busy = busyHook[0];
 					var setBusy = busyHook[1];
 
+					var stateLoadingHook = React.useState(true);
+					var stateLoading = stateLoadingHook[0];
+					var setStateLoading = stateLoadingHook[1];
+
 					var hoverHook = React.useState('');
 					var hover = hoverHook[0];
 					var setHover = hoverHook[1];
@@ -347,6 +401,7 @@
 
 					/** Read this Session's switch state; also the retry path. */
 					var loadState = React.useCallback(function () {
+						setStateLoading(true);
 						setLoadError('');
 						call('state')
 							.then(function (result) {
@@ -357,6 +412,9 @@
 							.catch(function (error) {
 								if (!alive.current) return;
 								setLoadError(String((error && error.message) || error));
+							})
+							.then(function () {
+								if (alive.current) setStateLoading(false);
 							});
 					}, [sessionId]);
 
@@ -506,7 +564,10 @@
 
 					var enabled = view !== null && view.enabled === true;
 					var statusLabel = enabled ? t('switchOn') : t('switchOff');
-					var chipDisabled = busy || (view === null && loadError === '');
+					var initialLoading = stateLoading || (view === null && loadError === '');
+					var chipDisabled = busy || initialLoading;
+					var controlsDisabled = busy || stateLoading || view === null;
+					var innerRadius = 'calc(' + T.radius + ' - 1px)';
 
 					/** Close the panel and hand keyboard focus back to the caret. */
 					var closePanel = function () {
@@ -524,18 +585,24 @@
 							title: t('chipTitle') + ' — ' + statusLabel,
 							disabled: chipDisabled,
 							style: chipStyle({
+								borderRadius: innerRadius + ' 0 0 ' + innerRadius,
 								color: loadError !== '' && view === null ? T.error : (enabled ? T.accent : T.secondary),
 								background: hover === 'chip' && !chipDisabled ? T.hover : 'transparent',
+								opacity: chipDisabled ? 0.5 : 1,
+								cursor: chipDisabled ? 'not-allowed' : 'pointer',
 							}),
 							onMouseDown: keepFocus,
 							onMouseEnter: function () { setHover('chip'); },
 							onMouseLeave: function () { setHover(''); },
 							onClick: function () {
-								if (view === null) return;
+								if (view === null) {
+									setOpen(true);
+									return;
+								}
 								void mutate({ enabled: !enabled });
 							},
 						},
-						terminalGlyph(14),
+						chipDisabled ? spinnerGlyph(14) : terminalGlyph(14),
 						h('span', { className: NARROW_LABEL_CLASS }, t('on')),
 						chipSwitch(enabled),
 					);
@@ -551,9 +618,10 @@
 							title: t('openMenu'),
 							style: chipStyle({
 								width: '22px',
-								height: '28px',
+								height: '26px',
 								justifyContent: 'center',
 								padding: '0',
+								borderRadius: '0 ' + innerRadius + ' ' + innerRadius + ' 0',
 								color: T.caption,
 								background: hover === 'caret' || open ? T.hover : 'transparent',
 							}),
@@ -590,6 +658,7 @@
 								'div',
 								{
 									ref: panelRef,
+									className: SCOPE_CLASS,
 									role: 'dialog',
 									'aria-label': t('title'),
 									tabIndex: -1,
@@ -604,7 +673,7 @@
 										overflowY: 'auto',
 										padding: '12px 14px 14px',
 										borderRadius: T.radiusLg,
-										border: '0',
+										border: '1px solid ' + T.border,
 										background: T.overlay,
 										backdropFilter: T.blur,
 										WebkitBackdropFilter: T.blur,
@@ -648,9 +717,28 @@
 						);
 					}
 
+					/** Shared style for inline text-action buttons ("retry", "refresh"). */
+					function textActionStyle(hoverKey, isDisabled, extra) {
+						var hovered = hover === hoverKey && !isDisabled;
+						var base = {
+							border: 'none',
+							borderRadius: T.radius,
+							padding: '2px 6px',
+							background: hovered ? T.hover : 'transparent',
+							color: T.accent,
+							font: 'inherit',
+							fontWeight: 600,
+							textDecoration: hovered ? 'underline' : 'none',
+							opacity: isDisabled ? 0.5 : 1,
+							cursor: isDisabled ? 'not-allowed' : 'pointer',
+						};
+						if (extra) Object.keys(extra).forEach(function (key) { base[key] = extra[key]; });
+						return base;
+					}
+
 					/** One selectable row used by both pickers. */
 					function optionRow(key, label, detail, selected, onPick) {
-						var hovered = hover === 'opt:' + key;
+						var hovered = hover === 'opt:' + key && !controlsDisabled;
 						return h(
 							'button',
 							{
@@ -658,7 +746,7 @@
 								type: 'button',
 								role: 'menuitemradio',
 								'aria-checked': selected ? 'true' : 'false',
-								disabled: busy,
+								disabled: controlsDisabled,
 								title: detail || label,
 								onMouseDown: keepFocus,
 								onClick: onPick,
@@ -679,19 +767,19 @@
 									fontSize: '12px',
 									fontWeight: selected ? 600 : 400,
 									textAlign: 'left',
-									cursor: 'pointer',
+									opacity: controlsDisabled ? 0.5 : 1,
+									cursor: controlsDisabled ? 'not-allowed' : 'pointer',
 								},
 							},
 							h('span', { style: { width: '12px', flex: '0 0 auto', color: T.accent } },
 								selected ? glyph(ICON.check, 12, 1.6) : null),
-							h('span', { style: { flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } }, label),
+							h('span', { style: { flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, label),
 							detail
 								? h('span', {
 									style: {
 										flex: '0 0 auto',
 										color: T.caption,
-										fontSize: '10px',
-										opacity: 0.75,
+										fontSize: '11px',
 										maxWidth: '46%',
 										overflow: 'hidden',
 										textOverflow: 'ellipsis',
@@ -713,21 +801,23 @@
 									flex: '0 0 auto',
 									width: '28px',
 									height: '16px',
+									boxSizing: 'border-box',
 									borderRadius: '999px',
-									background: isOn ? T.accent : T.hover,
-									transition: 'background 120ms ease',
+									border: isOn ? '1px solid transparent' : '1px solid ' + T.divider,
+									background: isOn ? T.accent : 'transparent',
+									transition: 'background 120ms ease, border-color 120ms ease',
 								},
 							},
 							h('span', {
 								style: {
 									position: 'absolute',
-									top: '2px',
-									left: isOn ? '14px' : '2px',
+									top: '1px',
+									left: isOn ? '13px' : '1px',
 									width: '12px',
 									height: '12px',
 									borderRadius: '50%',
-									background: '#fff',
-									transition: 'left 120ms ease',
+									background: isOn ? '#fff' : T.idle,
+									transition: 'left 120ms ease, background 120ms ease',
 								},
 							}),
 						);
@@ -789,8 +879,20 @@
 							'div',
 							{ style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px' } },
 							h('div', { style: { fontWeight: 600, fontSize: '13px' } }, t('title')),
-							h('div', { style: { color: enabled ? T.accent : T.caption, fontWeight: enabled ? 600 : 400 } },
-								enabled ? t('stateOn') : t('stateOff')),
+							h(
+								'div',
+								{
+									style: {
+										display: 'inline-flex',
+										alignItems: 'center',
+										gap: '5px',
+										color: enabled ? T.accent : T.caption,
+										fontWeight: enabled ? 600 : 400,
+									},
+								},
+								(busy || stateLoading) ? spinnerGlyph(11) : null,
+								enabled ? t('stateOn') : t('stateOff'),
+							),
 						);
 
 						var toggleRow = h(
@@ -800,7 +902,7 @@
 								role: 'switch',
 								'aria-checked': enabled ? 'true' : 'false',
 								'aria-label': t('toggleRow'),
-								disabled: busy,
+								disabled: controlsDisabled,
 								onMouseDown: keepFocus,
 								onClick: function () { void mutate({ enabled: !enabled }); },
 								onMouseEnter: function () { setHover('toggle'); },
@@ -813,13 +915,14 @@
 									marginTop: '8px',
 									padding: '8px',
 									border: '1px solid ' + T.border,
-									borderRadius: T.radiusMd,
-									background: hover === 'toggle' ? T.hover : 'transparent',
+									borderRadius: T.radius,
+									background: hover === 'toggle' && !controlsDisabled ? T.hover : 'transparent',
 									color: T.label,
 									fontFamily: T.font,
 									fontSize: '12px',
 									textAlign: 'left',
-									cursor: 'pointer',
+									opacity: controlsDisabled ? 0.5 : 1,
+									cursor: controlsDisabled ? 'not-allowed' : 'pointer',
 								},
 							},
 							switchTrack(enabled),
@@ -831,11 +934,25 @@
 							),
 						);
 
+						var modelMaxHeight = Math.max(
+							96,
+							Math.min(180, Math.round(((anchor && anchor.maxHeight) || 460) * 0.38)),
+						);
 						var modelBlock;
 						if (modelItems.length > 0) {
 							modelBlock = h(
 								'div',
-								{ role: 'menu' },
+								{
+									role: 'menu',
+									className: MODELS_CLASS,
+									style: {
+										maxHeight: modelMaxHeight + 'px',
+										overflowY: 'auto',
+										overscrollBehavior: 'contain',
+										padding: '3px',
+										margin: '0 -3px',
+									},
+								},
 								optionRow(
 									'default',
 									t('modelDefault'),
@@ -856,24 +973,34 @@
 						} else {
 							modelBlock = h(
 								'div',
-								{ style: { color: models.error ? T.error : T.secondary, padding: '2px 8px' } },
+								{
+									style: {
+										display: loading ? 'flex' : 'block',
+										alignItems: 'center',
+										gap: '6px',
+										color: models.error ? T.error : T.secondary,
+										padding: '2px 0',
+										overflowWrap: 'anywhere',
+										wordBreak: 'break-word',
+									},
+								},
+								loading ? spinnerGlyph(12) : null,
 								loading ? t('modelLoading') : (models.error || t('modelEmpty')),
-								models.error
+								!loading && models.error
 									? h(
 										'button',
 										{
 											type: 'button',
+											disabled: loading,
 											onMouseDown: keepFocus,
+											onMouseEnter: function () { setHover('retry-model'); },
+											onMouseLeave: function () { setHover(''); },
 											onClick: function () { loadSnapshot(true); },
-											style: {
-												marginLeft: '6px',
-												border: 'none',
-												background: 'transparent',
-												color: T.accent,
-												font: 'inherit',
-												cursor: 'pointer',
+											style: textActionStyle('retry-model', loading, {
+												marginLeft: '4px',
+												padding: '1px 6px',
 												textDecoration: 'underline',
-											},
+											}),
 										},
 										t('retry'),
 									)
@@ -897,7 +1024,7 @@
 											type: 'button',
 											role: 'radio',
 											'aria-checked': selected ? 'true' : 'false',
-											disabled: busy,
+											disabled: controlsDisabled,
 											onMouseDown: keepFocus,
 											onClick: function () { void mutate({ effort: value }); },
 											onMouseEnter: function () { setHover('eff:' + key); },
@@ -907,12 +1034,13 @@
 												borderRadius: '999px',
 												padding: '2px 8px',
 												minHeight: '24px',
-												background: selected ? T.selected : (hover === 'eff:' + key ? T.hover : 'transparent'),
+												background: selected ? T.selected : (hover === 'eff:' + key && !controlsDisabled ? T.hover : 'transparent'),
 												color: selected ? T.accent : T.secondary,
 												fontFamily: T.font,
 												fontSize: '11px',
 												fontWeight: selected ? 600 : 400,
-												cursor: 'pointer',
+												opacity: controlsDisabled ? 0.5 : 1,
+												cursor: controlsDisabled ? 'not-allowed' : 'pointer',
 											},
 										},
 										label,
@@ -998,7 +1126,18 @@
 							? h('div', null, quotaRows)
 							: h(
 								'div',
-								{ style: { color: usage.error ? T.error : T.secondary, padding: '2px 0' } },
+								{
+									style: {
+										display: loading ? 'flex' : 'block',
+										alignItems: 'center',
+										gap: '6px',
+										color: usage.error ? T.error : T.secondary,
+										padding: '2px 0',
+										overflowWrap: 'anywhere',
+										wordBreak: 'break-word',
+									},
+								},
+								loading ? spinnerGlyph(12) : null,
 								loading ? t('quotaLoading') : (usage.error || t('quotaEmpty')),
 							);
 
@@ -1007,6 +1146,7 @@
 							? t('cliMissing')
 							: (cli.path || t('cliUnverified'));
 
+						var errorRetryDisabled = loading || stateLoading;
 						var errorBlock = loadError === ''
 							? null
 							: h(
@@ -1025,22 +1165,17 @@
 										color: T.error,
 									},
 								},
-								h('span', { style: { minWidth: 0 } }, loadError),
+								h('span', { style: { flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' } }, loadError),
 								h(
 									'button',
 									{
 										type: 'button',
+										disabled: errorRetryDisabled,
 										onMouseDown: keepFocus,
+										onMouseEnter: function () { setHover('retry-error'); },
+										onMouseLeave: function () { setHover(''); },
 										onClick: function () { loadState(); loadSnapshot(true); },
-										style: {
-											flex: '0 0 auto',
-											border: 'none',
-											background: 'transparent',
-											color: T.accent,
-											font: 'inherit',
-											fontWeight: 600,
-											cursor: 'pointer',
-										},
+										style: textActionStyle('retry-error', errorRetryDisabled, { flex: '0 0 auto' }),
 									},
 									t('retry'),
 								),
@@ -1064,16 +1199,16 @@
 										type: 'button',
 										disabled: loading,
 										onMouseDown: keepFocus,
+										onMouseEnter: function () { setHover('refresh'); },
+										onMouseLeave: function () { setHover(''); },
 										onClick: function () { loadSnapshot(true); },
-										style: {
-											border: 'none',
-											background: 'transparent',
-											color: T.accent,
-											font: 'inherit',
-											fontWeight: 600,
-											cursor: 'pointer',
-										},
+										style: textActionStyle('refresh', loading, {
+											display: 'inline-flex',
+											alignItems: 'center',
+											gap: '4px',
+										}),
 									},
+									loading ? spinnerGlyph(11) : null,
 									t('quotaRefresh'),
 								),
 							),
@@ -1106,8 +1241,29 @@
 
 					return h(
 						'span',
-						{ ref: chipRef, style: { display: 'inline-flex', alignItems: 'center' } },
+						{
+							ref: chipRef,
+							className: SCOPE_CLASS,
+							style: {
+								display: 'inline-flex',
+								alignItems: 'center',
+								height: '28px',
+								boxSizing: 'border-box',
+								border: '1px solid ' + (loadError !== '' && view === null ? T.error : T.divider),
+								borderRadius: T.radius,
+								background: 'transparent',
+							},
+						},
 						chip,
+						h('span', {
+							'aria-hidden': 'true',
+							style: {
+								width: '1px',
+								alignSelf: 'stretch',
+								background: loadError !== '' && view === null ? T.error : T.divider,
+								flex: '0 0 auto',
+							},
+						}),
 						caret,
 						panel,
 					);

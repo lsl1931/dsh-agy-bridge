@@ -1,9 +1,12 @@
 {
   "name": "dsh-agy-mode",
-  "description": "AGY mode for DeepSeek Harness: a composer switch that summarizes each request and hands it to the external agy CLI, with model, reasoning-effort and quota controls.",
+  "description": "AGY 模式：在 DeepSeek Harness 输入框加一个开关，打开后先把需求总结成任务说明，再交给本机 agy CLI（Google Antigravity）执行，结果回到对话；面板可切换模型与思考强度、查看套餐额度，按会话生效。",
   "version": "0.1.0",
   "license": "MIT",
-  "private": true,
+  "author": {
+    "name": "帅气的小66",
+    "url": "https://github.com/lsl1931"
+  },
   "type": "module",
   "main": "index.js",
   "exports": {
@@ -19,8 +22,17 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lsl1931/dsh-agy-mode.git"
+  },
+  "homepage": "https://github.com/lsl1931/dsh-agy-mode#readme",
+  "bugs": {
+    "url": "https://github.com/lsl1931/dsh-agy-mode/issues"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -41,6 +53,7 @@
     "dsh-plugin",
     "agy",
     "antigravity",
-    "cli"
+    "cli",
+    "agent"
   ]
 }
