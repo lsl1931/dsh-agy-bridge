@@ -2,7 +2,7 @@
   "name": "dsh-agy-mode",
   "description": "AGY 模式：在 DeepSeek Harness 输入框加一个开关，打开后先把需求总结成任务说明，再交给本机 agy CLI（Google Antigravity）执行，结果回到对话；面板可切换模型与思考强度、查看套餐额度，按会话生效。",
   "version": "0.1.0",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "author": {
     "name": "帅气的小66",
     "url": "https://github.com/lsl1931"
