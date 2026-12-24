@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/lsl1931/dsh-agy-mode/main/icon.svg" width="72" height="72" alt="AGY 模式图标">
+  <img src="https://raw.githubusercontent.com/lsl1931/dsh-agy-bridge/main/icon.svg" width="72" height="72" alt="AGY 模式图标">
 </p>
 
-<h1 align="center">dsh-agy-mode</h1>
+<h1 align="center">dsh-agy-bridge</h1>
 
 <p align="center">给 DeepSeek Harness 的输入框加一个「AGY 模式」开关：打开后，你的需求先被总结成任务说明，再交给本机 <code>agy</code> CLI 去执行。</p>
 
@@ -84,8 +84,14 @@
 直接从 GitHub 装（本仓库没有构建步骤，装完就是源码）：
 
 ```bash
-dsh plugin --profile desktop add github:lsl1931/dsh-agy-mode
-# 想固定到某一版：github:lsl1931/dsh-agy-mode#<commit>
+dsh plugin --profile desktop add github:lsl1931/dsh-agy-bridge
+# 想固定到某一版：github:lsl1931/dsh-agy-bridge#<commit>
+```
+
+也可以从 npm 安装：
+
+```bash
+dsh plugin --profile desktop add dsh-agy-bridge
 ```
 
 或者装本地目录：
@@ -102,7 +108,7 @@ dsh plugin --profile desktop add <本仓库的绝对路径>
 
 ```yaml
 - id: agy-mode
-  name: 'dsh-agy-mode'
+  name: 'dsh-agy-bridge'
   config:
     enabled: false                # 没有自己状态的会话默认开关值
     model: ''                     # '' = 用 agy 自己的默认模型
@@ -158,7 +164,7 @@ node test/host-smoke.mjs
 ## 目录结构
 
 ```
-dsh-agy-mode/
+dsh-agy-bridge/
 ├── index.js              # Host 半：状态、RPC、提示词、agy 工具、CLI 调用
 ├── client.js             # 浏览器半：开关芯片 + 面板
 ├── cordis.patch.yml      # bundle 补丁（默认配置）

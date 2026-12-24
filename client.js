@@ -21,7 +21,7 @@
 	// graph row's factory by its row id, and a mismatch looks like a bundle that
 	// "loaded without registering".
 	window.__ModuleLoader__.load({
-		id: 'dsh-agy-mode',
+		id: 'dsh-agy-bridge',
 		factory: function (require) {
 			var module = { exports: {} };
 			var exports = module.exports;
