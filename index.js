@@ -5,7 +5,7 @@
  * Antigravity) instead of doing the work in this Harness:
  *
  *   1. a composer switch in `conversation.input.left` (client half) flips the
- *      process-wide mode on and off;
+ *      mode on and off for one Session;
  *   2. while it is on, a prompt section tells the model to summarize the user's
  *      request and to call the `agy` tool exactly once;
  *   3. the tool runs `agy --print=<prompt>` in the session working directory and
@@ -315,7 +315,11 @@ export function apply(ctx, config) {
     ? state.enabled.get(sessionId) === true
     : state.defaultEnabled;
 
-  /** sessionId -> disposer of that agent's scoped section and tool. */
+  /**
+   * sessionId -> that agent's scoped registration state:
+   * `{ fiber, scope, disposeTool }`. `disposeTool` is non-null only while AGY
+   * mode is on and the `agy` tool is registered in that agent's tools scope.
+   */
   const perAgent = new Map();
 
   /** Caches so opening the menu never storms the CLI with spawns. */
@@ -547,7 +551,10 @@ export function apply(ctx, config) {
       }
       next.effort = effort;
     }
-    if (next.enabled !== undefined && sessionId !== '') state.enabled.set(sessionId, next.enabled);
+    if (next.enabled !== undefined && sessionId !== '') {
+      state.enabled.set(sessionId, next.enabled);
+      syncAgentTool(sessionId);
+    }
     state.model = next.model;
     state.effort = next.effort;
     return { ok: true, value: stateView(sessionId) };
@@ -617,7 +624,7 @@ export function apply(ctx, config) {
   // Harness keeps one Session's behavior out of another's. `makeTool` below
   // builds the definition; `registerAgent` wires one agent's pair.
 
-  /** Builds one Session's `agy` tool definition; `registerAgent` mounts it. */
+  /** Builds one Session's `agy` tool definition; `syncAgentTool` mounts it while on. */
   const makeTool = (sessionId) => ({
     name: 'agy',
     description: [
@@ -756,6 +763,44 @@ export function apply(ctx, config) {
   });
 
   /**
+   * Keep one Agent's scoped tool registration in sync with its Session switch.
+   *
+   * DSH 0.4's `tools.register(definition)` takes only the definition: the old
+   * second `{ when }` argument is ignored, so leaving the tool registered while
+   * off would expose `agy` to the model even though its `execute` rejects calls.
+   * Registering/removing the definition on the agent's scoped tools service
+   * keeps the model-facing tool list equal to the switch. A registration-change
+   * while the model responds takes effect at the next model step; `execute`
+   * still checks the switch so an in-flight call cannot slip through.
+   *
+   * @param {string} sessionId - Session/Agent id whose tool visibility changes.
+   */
+  const syncAgentTool = (sessionId) => {
+    const entry = perAgent.get(sessionId);
+    if (entry === undefined || entry.scope === undefined) return;
+    const want = isEnabled(sessionId) === true;
+    if (want && entry.disposeTool === null) {
+      try {
+        entry.disposeTool = entry.scope.tools.register(makeTool(sessionId));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        ctx.logger?.warn?.(`agy-mode: could not register the agy tool for ${sessionId}: ${message}`);
+      }
+      return;
+    }
+    if (!want && entry.disposeTool !== null) {
+      const dispose = entry.disposeTool;
+      entry.disposeTool = null;
+      try {
+        dispose();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        ctx.logger?.warn?.(`agy-mode: could not unregister the agy tool for ${sessionId}: ${message}`);
+      }
+    }
+  };
+
+  /**
    * Register one Agent's prompt section and tool, both reading that Session's
    * switch. This follows the in-tree pattern: `agent.ctx.inject([...])` waits
    * for the services on that agent's scope and returns a fiber whose disposal
@@ -768,8 +813,11 @@ export function apply(ctx, config) {
     const sessionId = agent && agent.id;
     if (typeof sessionId !== 'string' || sessionId === '') return;
     if (perAgent.has(sessionId)) return;
+    const entry = { fiber: null, scope: null, disposeTool: null };
+    perAgent.set(sessionId, entry);
     try {
-      const fiber = agent.ctx.inject(['systemPrompt', 'tools'], (scope) => {
+      entry.fiber = agent.ctx.inject(['systemPrompt', 'tools'], (scope) => {
+        entry.scope = scope;
         scope.systemPrompt.section({
           name: PROMPT_SECTION,
           order: PROMPT_ORDER,
@@ -777,10 +825,10 @@ export function apply(ctx, config) {
           // re-registration: the provider reads it at every assembly.
           text: () => (isEnabled(sessionId) ? PROMPT_TEXT : ''),
         });
-        scope.tools.register(makeTool(sessionId), { when: () => isEnabled(sessionId) });
+        syncAgentTool(sessionId);
       });
-      perAgent.set(sessionId, fiber);
     } catch (error) {
+      perAgent.delete(sessionId);
       const message = error instanceof Error ? error.message : String(error);
       ctx.logger?.warn?.(`agy-mode: could not register AGY mode for ${sessionId}: ${message}`);
     }
@@ -788,11 +836,13 @@ export function apply(ctx, config) {
 
   /** Drop one agent's registrations. */
   const disposeAgent = (sessionId) => {
-    const fiber = perAgent.get(sessionId);
-    if (fiber === undefined) return;
+    const entry = perAgent.get(sessionId);
+    if (entry === undefined) return;
     perAgent.delete(sessionId);
+    entry.scope = null;
+    entry.disposeTool = null;
     try {
-      const pending = fiber.dispose();
+      const pending = entry.fiber?.dispose?.();
       if (pending && typeof pending.catch === 'function') pending.catch(() => {});
     } catch {
       // Already disposed with the agent context.

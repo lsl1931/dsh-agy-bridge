@@ -7,8 +7,9 @@
  *
  *   - the RPC envelope and the `state` / `set` / `snapshot` endpoints;
  *   - per-Session isolation: two agents, one switch each;
- *   - per-agent registration: each agent gets its own prompt section and tool,
- *     and the tool's `when` gate follows that Session's switch;
+ *   - per-agent registration: each agent gets its own prompt section, and its
+ *     `agy` tool is registered/unregistered as that Session's switch changes
+ *     (DSH 0.4's `tools.register(tool)` takes no `{ when }` argument);
  *   - `agy --print=<brief>` (fused, last), the envelope parse and the answer;
  *   - `agy models` and `agy usage` parsing.
  *
@@ -25,7 +26,7 @@ const routes = new Map();
 /** Per-agent prompt sections, keyed by session id. */
 const sections = new Map();
 
-/** Per-agent tool definitions, keyed by session id. */
+/** Per-agent registered tool definitions, keyed by session id. */
 const tools = new Map();
 
 /** Minimal subprocess provider that keeps provider semantics for one process. */
@@ -78,9 +79,12 @@ function makeAgent(id) {
           },
         },
         tools: {
-          register(definition, options) {
-            tools.set(id, { definition, options });
-            return () => { tools.delete(id); };
+          // DSH 0.4 signature: one tool definition, no second options object.
+          // The returned disposer removes exactly this registration.
+          register(definition) {
+            const registration = { definition };
+            tools.set(id, registration);
+            return () => { if (tools.get(id) === registration) tools.delete(id); };
           },
         },
       };
@@ -175,18 +179,19 @@ check('mode starts off', stateA.value?.enabled === false);
 check('cli resolved', typeof stateA.value?.cli?.path === 'string' && stateA.value.cli.path !== '');
 check('agent A has a prompt section', sections.has(A));
 check('prompt section empty while off', sections.get(A).text() === '');
-check('tool gated off', tools.get(A)?.options?.when() === false);
+check('tool not registered while off', tools.has(A) === false);
+check('other session tool not registered while off', tools.has(B) === false);
 
 const on = await callRpc('set', { sessionId: A, enabled: true, effort: 'high' });
 check('mode turns on', on.value?.enabled === true);
 check('effort stored', on.value?.effort === 'high');
 check('section filled while on', sections.get(A).text().includes('AGY mode is ON'));
-check('tool gated on', tools.get(A)?.options?.when() === true);
+check('tool registered while on', tools.get(A)?.definition?.name === 'agy');
 
 const stateB0 = await callRpc('state', { sessionId: B });
 check('other session stays off', stateB0.value?.enabled === false);
 check('other session section still empty', sections.get(B).text() === '');
-check('other session tool still off', tools.get(B)?.options?.when() === false);
+check('other session tool still not registered', tools.has(B) === false);
 
 const missing = await callRpc('state', null);
 check('sessionId is required', missing.ok === false);
@@ -196,16 +201,38 @@ check('models parsed', (snapshot.value?.models?.items?.length ?? 0) > 0, snapsho
 check('usage parsed', (snapshot.value?.usage?.items?.length ?? 0) > 0, snapshot.value?.usage?.error);
 
 const controller = new AbortController();
-const result = await tools.get(A).definition.execute(
-  { request: 'Reply with exactly: AGY-PLUGIN-OK' },
-  { signal: controller.signal, agent: agents[0] },
-);
-check('tool returned an answer', typeof result.answer === 'string' && result.answer.includes('AGY-PLUGIN-OK'));
-check('envelope status success', result.status === 'SUCCESS');
-check('exit code zero', result.exit_code === 0);
+const aTool = tools.get(A)?.definition;
+let result = null;
+try {
+  result = await aTool.execute(
+    { request: 'Reply with exactly: AGY-PLUGIN-OK' },
+    { signal: controller.signal, agent: agents[0] },
+  );
+} catch (error) {
+  // Keep running the switch/registration checks below even when the external
+  // agy CLI is unavailable or signed out; this failure still fails the suite.
+  check('tool call completed', false, error instanceof Error ? error.message : String(error));
+}
+if (result !== null) {
+  check('tool returned an answer', typeof result.answer === 'string' && result.answer.includes('AGY-PLUGIN-OK'));
+  check('envelope status success', result.status === 'SUCCESS');
+  check('exit code zero', result.exit_code === 0);
+}
 
 const off = await callRpc('set', { sessionId: A, enabled: false });
 check('mode turns off', off.value?.enabled === false);
+check('tool unregistered when off', tools.has(A) === false);
+
+const staleRejected = await aTool.execute(
+  { request: 'This must not run after the switch is off.' },
+  { signal: controller.signal, agent: agents[0] },
+).then(() => false, (error) => /AGY mode is off/.test(String(error?.message)));
+check('stale tool definition rejects after switch off', staleRejected);
+
+const again = await callRpc('set', { sessionId: A, enabled: true });
+check('tool registers again after re-enable', again.value?.enabled === true && tools.has(A) === true);
+const offAgain = await callRpc('set', { sessionId: A, enabled: false });
+check('tool unregisters again', offAgain.value?.enabled === false && tools.has(A) === false);
 
 const failed = checks.filter((entry) => !entry.ok);
 console.log(`\n${checks.length - failed.length}/${checks.length} checks passed`);

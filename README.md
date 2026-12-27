@@ -123,7 +123,9 @@ dsh plugin --profile desktop add <本仓库的绝对路径>
 
 ## 兼容性
 
-- 实测环境：**agy 1.5.29 + Windows + DSH 桌面版**（DSH 0.2.x）。
+- 兼容目标：**Windows + DSH 桌面版 0.4.0-rc.1**（已核对 0.4 升级指南及运行时 Host/Client 接口、工具注册与卸载）。
+- agy CLI 侧沿用此前在 **agy 1.5.29** 上验证的调用方式；实际执行前请确认 `agy` 已登录（`agy models` 能正常返回）。
+- 插件声明的 DSH 兼容范围写在 `package.json` 的 `engines.dsh`：`^0.4.0-rc.1`。
 - 插件只用公开的 Cordis 服务（`connection` / `tools` / `systemPrompt` / `subprocess` / `workingDirectory` / `agents`），没有依赖 npm 包，也没有 build 步骤。
 
 ## 已知限制
@@ -146,7 +148,7 @@ node test/host-smoke.mjs
 
 - RPC 的 `state` / `snapshot` / `set` 三个端点与错误返回；
 - **按会话隔离**：两个 agent 各自一个开关，互不影响；
-- 每个 agent 的提示词段与工具门控随开关变化；
+- 每个 agent 的提示词段随开关切换，`agy` 工具仅在开关打开时注册、关闭时卸载；
 - `agy --print=<任务>` 的调用、envelope 解析与最终答复；
 - `agy models` / `agy usage` 的解析。
 
@@ -160,6 +162,7 @@ node test/host-smoke.mjs
 - **第三方插件不要用 `connection.rpc.handle`**：在较新的 DSH 里，它的 disposer 会去 Connection 自己的 fiber 上取 `webServer`，第三方 channel 会在子 fiber 里抛出然后静默消失。改用 `connection.fetch.register('/api/<namespace>/<endpoint>')` 加标准 envelope。
 - **弹出面板必须配毛玻璃**：宿主菜单面 `--dsw-specific-menu` 本身就是半透明（0.7 / 0.64），不配 `--dsw-menu-backdrop-filter` 的话文字会透过来。
 - **提示词段与工具要注册在 agent 自己的上下文**（`agent.ctx.inject(['systemPrompt','tools'], scope => …)`），否则一个会话开开关会影响所有会话。
+- **0.4 的工具可见性要自己随开关注册/卸载**：DSH 0.4 的 `tools.register(tool)` 只接收工具定义，旧版第二个参数 `{ when }` 会被忽略；只注册一次会让关闭状态的会话也看到 `agy` 工具。现在开关变化时动态注册或卸载该 Agent 的工具，`execute` 内仍保留开关复查，防止切换瞬间的已声明调用漏过。
 
 ## 目录结构
 
